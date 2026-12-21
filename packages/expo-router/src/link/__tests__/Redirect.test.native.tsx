@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import Constants from 'expo-constants';
 import * as ExpoLinking from 'expo-linking';
-import { createContext, StrictMode, use, useEffect, useState } from 'react';
+import { createContext, StrictMode, use, useCallback, useEffect, useState } from 'react';
 import { Button, Linking, Text } from 'react-native';
 
 import {
@@ -10,6 +10,7 @@ import {
   type RedirectProps,
   Stack,
   router,
+  useFocusEffect,
   useLocalSearchParams,
   usePathname,
   usePreventRemove,
@@ -470,7 +471,7 @@ it.each<['pending' | 'completed']>([['pending'], ['completed']])(
   async (status) => {
     const url = 'https://example.com/help';
     const pending = Promise.withResolvers<true>();
-    const opening = { pending: pending.promise, completed: Promise.resolve(true) };
+    const opening = { pending: pending.promise, completed: Promise.resolve<true>(true) };
     const openURL = jest
       .spyOn(ExpoLinking, 'openURL')
       .mockReturnValueOnce(opening[status])
@@ -515,6 +516,69 @@ it.each<['pending' | 'completed']>([['pending'], ['completed']])(
     expect(openURL.mock.calls).toEqual([[url], [url]]);
   }
 );
+
+it('tracks an external alias on the visit reached before its queued href resolves', async () => {
+  const firstUrl = 'https://example.com/a';
+  const secondUrl = 'https://example.com/b';
+  const pending = Promise.withResolvers<true>();
+  const openURL = jest
+    .spyOn(ExpoLinking, 'openURL')
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValue(true);
+  const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: {
+      router: {
+        redirects: [
+          { source: '/a/help', destination: firstUrl },
+          { source: '/b/help', destination: secondUrl },
+        ],
+      },
+    },
+  });
+
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Stack />
+          <Redirect href="./help" />
+        </>
+      ),
+      'a/entry': function Entry() {
+        useFocusEffect(useCallback(() => router.push('/b/entry'), []));
+        return null;
+      },
+      'b/entry': () => null,
+      'c/entry': () => null,
+      'c/help': () => null,
+    },
+    { initialUrl: '/a/entry' }
+  );
+
+  expect(screen).toHavePathname('/b/entry');
+  expect(openURL.mock.calls).toEqual([[secondUrl]]);
+  await act(() => router.push('/c/entry'));
+  expect(screen).toHavePathname('/c/help');
+  await act(() => router.back());
+  expect(screen).toHavePathname('/b/entry');
+  expect(openURL.mock.calls).toEqual([[secondUrl]]);
+
+  const error = new Error('The open was rejected');
+  await act(() => pending.reject(error));
+  expect(logError).toHaveBeenCalledWith(
+    'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+    error
+  );
+  await act(() => router.setParams({ tab: 'saved' }));
+  expect(openURL.mock.calls).toEqual([[secondUrl], [secondUrl]]);
+  await act(() => router.push('/c/entry'));
+  await act(() => router.back());
+  expect(screen).toHavePathname('/b/entry');
+  expect(openURL.mock.calls).toEqual([[secondUrl], [secondUrl]]);
+});
 
 it('opens an external relative alias again after popping and pushing its source', async () => {
   const url = 'https://example.com/help';
@@ -862,6 +926,58 @@ it('retries a redirect when an ancestor guard opens while the source stays focus
 
   expect(screen.getByText('Account')).toBeVisible();
 });
+
+it.each(['..', '../'] as const)(
+  'repeats a guarded %s redirect once and goes back again on a new push',
+  async (href) => {
+    let confirm: (() => void) | undefined;
+    await renderRouter({
+      _layout: function Layout() {
+        const [redirect, setRedirect] = useState(false);
+        return (
+          <>
+            <Stack />
+            <Button title="Leave" accessibilityLabel="Leave" onPress={() => setRedirect(true)} />
+            {redirect && <Redirect href={href} />}
+          </>
+        );
+      },
+      index: () => null,
+      middle: () => null,
+      editor: function Editor() {
+        const [dirty, setDirty] = useState(true);
+        usePreventRemove(dirty, ({ repeat }) => {
+          confirm = () => {
+            setDirty(false);
+            repeat();
+          };
+        });
+        return null;
+      },
+    });
+
+    await act(() => router.push('/middle'));
+    await act(() => router.push('/editor'));
+    await fireEvent.press(screen.getByRole('button', { name: 'Leave' }));
+    expect(screen).toHavePathname('/editor');
+    expect(confirm).toBeDefined();
+    const firstConfirm = confirm;
+    await act(() => {
+      firstConfirm?.();
+      firstConfirm?.();
+    });
+    expect(screen).toHavePathname('/middle');
+
+    confirm = undefined;
+    await act(() => router.push('/editor'));
+    expect(screen).toHavePathname('/editor');
+    expect(confirm).toBeDefined();
+    await act(() => firstConfirm?.());
+    expect(screen).toHavePathname('/editor');
+    await act(() => confirm?.());
+    expect(screen).toHavePathname('/middle');
+  }
+);
 
 it('retries a back redirect when the screen can be removed', async () => {
   const onBlocked = jest.fn();

@@ -198,3 +198,41 @@ it('preserves settled destinations when browser history restores a mounted layou
   });
   expect(window.location.pathname).toBe('/b/entry/next/next');
 });
+
+it('preserves a completed parent redirect on Forward and handles a new push', async () => {
+  const context = getMockContext({
+    _layout: function Layout() {
+      const [redirect, setRedirect] = useState(false);
+      return (
+        <>
+          <Stack screenOptions={{ headerShown: false }} />
+          <button onClick={() => setRedirect(true)}>Leave</button>
+          {redirect && <Redirect href="../" />}
+        </>
+      );
+    },
+    index: () => <div>Home</div>,
+    middle: () => <div>Middle</div>,
+    editor: () => <div>Editor</div>,
+  });
+  render(<ExpoRoot context={context} location="/" />);
+
+  await act(() => router.push('/middle'));
+  await act(() => router.push('/editor'));
+  await act(() => fireEvent.click(screen.getByRole('button', { name: 'Leave' })));
+  await waitFor(() => {
+    expect(screen.getByText('Middle')).toBeVisible();
+    expect(window.location.pathname).toBe('/middle');
+  });
+
+  await act(() => window.history.forward());
+  await waitFor(() => expect(screen.getByText('Editor')).toBeVisible());
+  await act(() => window.history.back());
+  await waitFor(() => expect(screen.getByText('Middle')).toBeVisible());
+
+  await act(() => router.push('/editor'));
+  await waitFor(() => {
+    expect(screen.getByText('Middle')).toBeVisible();
+    expect(window.location.pathname).toBe('/middle');
+  });
+});

@@ -120,10 +120,7 @@ export function useNavigationTreeReportEvents(
             });
             break;
           case 'open-external-url':
-            if (
-              !openedExternalUrlOperations.has(event.identity) &&
-              !event.redirect?.isPendingOrComplete()
-            ) {
+            if (!openedExternalUrlOperations.has(event.identity)) {
               openedExternalUrlOperations.add(event.identity);
               try {
                 assertSafeExternalHref(event.href);
@@ -132,14 +129,23 @@ export function useNavigationTreeReportEvents(
                 break;
               }
               if (event.replace) {
+                const onResult = event.redirect?.startOpen(event.href, event.visit);
+                if (event.redirect && !onResult) {
+                  break;
+                }
                 browserHistory.apply({
                   op: 'replace-location',
                   href: event.href,
-                  onResult: event.redirect?.startOpen(event.href),
+                  onResult,
                 });
+              } else if (event.redirect) {
+                event.redirect.trackOpen(
+                  event.href,
+                  () => Linking.openURL(event.href),
+                  event.visit
+                );
               } else {
-                const opening = Linking.openURL(event.href);
-                event.redirect?.trackOpen(event.href, opening);
+                Linking.openURL(event.href);
               }
             }
             break;

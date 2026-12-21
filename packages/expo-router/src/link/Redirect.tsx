@@ -106,11 +106,9 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
         relativeToDirectory: !isExternal && relativeToDirectory,
         withAnchor: !isExternal && withAnchor,
       };
-      // Back actions and direct external URLs are scoped to component focus.
-      const visit =
-        rootState && path !== '..' && path !== '../'
-          ? getRedirectVisit(path, options, rootState, historyEntryId)
-          : undefined;
+      const visit = rootState
+        ? getRedirectVisit(path, options, rootState, historyEntryId)
+        : undefined;
       const attempt = store.getAttempt(
         owner,
         path,

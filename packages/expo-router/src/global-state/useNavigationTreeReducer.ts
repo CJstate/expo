@@ -36,6 +36,7 @@ import {
   createSeededNavigationState,
 } from './createSeededNavigationState';
 import { getNavigateAction } from './getNavigationAction';
+import { getRedirectVisitIdentity, type RedirectVisitIdentity } from './redirectStore';
 import { indexNavigationTree, reduceNavigationTree, resolveOrigin } from './reduceNavigationTree';
 import type { RouterRegistry } from './routerRegistry';
 import {
@@ -128,6 +129,7 @@ type NavigationTreeReportEventData =
       actionId: number;
       redirect?: RedirectAttempt;
       browserHistoryEntryId?: string;
+      backSource?: RedirectVisitIdentity;
     }
   | {
       type: 'route-preloaded';
@@ -140,6 +142,7 @@ type NavigationTreeReportEventData =
       identity: object;
       replace?: boolean;
       redirect?: RedirectAttempt;
+      visit?: RedirectVisitIdentity;
     }
   | BrowserHistoryEvent;
 
@@ -416,6 +419,10 @@ function reduceTree(
             href: resolution.href,
             identity: operation,
             redirect: operation.redirect,
+            visit:
+              operation.redirect && !shouldLinkExternally(href)
+                ? getRedirectVisitIdentity(state, result.history?.entries[result.history.index]?.id)
+                : undefined,
             ...(replaceExternal && { replace: true }),
           },
         ]);
@@ -533,6 +540,13 @@ function reduceTree(
                 state: committedState,
                 actionId: operation.actionId,
                 redirect: operation.redirect,
+                backSource:
+                  operation.redirect && action.type === 'GO_BACK' && result.history
+                    ? getRedirectVisitIdentity(
+                        state,
+                        result.history.entries[result.history.index]?.id
+                      )
+                    : undefined,
               },
             ];
       return appendReportEvents(

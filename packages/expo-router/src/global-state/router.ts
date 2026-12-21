@@ -192,8 +192,12 @@ function linkToImpl(
       return;
     }
 
-    const opening = Linking.openURL(href);
-    redirect?.trackOpen(href, opening);
+    if (redirect) {
+      const externalHref = href;
+      redirect.trackOpen(externalHref, () => Linking.openURL(externalHref));
+    } else {
+      Linking.openURL(href);
+    }
     return;
   }
 

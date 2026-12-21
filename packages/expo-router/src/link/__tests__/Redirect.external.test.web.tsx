@@ -1,12 +1,14 @@
 /** @jest-environment node */
 
 import { waitFor } from '@testing-library/react-native';
+import { useCallback } from 'react';
 
 import { reset, window as stubWindow } from '../../fork/__stubs__/window';
 import { useLocalSearchParams } from '../../hooks';
 import { router } from '../../imperative-api';
 import { Stack } from '../../layouts/Stack';
 import { act, cleanup, renderRouter, screen } from '../../testing-library';
+import { useFocusEffect } from '../../useFocusEffect';
 import { Redirect } from '../Redirect';
 
 jest.mock('expo-constants', () => ({
@@ -118,4 +120,39 @@ it('preserves an external outcome on Forward and opens again in a new history en
     ['https://other.example/help'],
     ['https://other.example/help'],
   ]);
+});
+
+it('opens an external alias once in the browser entry reached before href resolution', async () => {
+  reset();
+  stubWindow.history.replaceState(null, '', '/a/entry');
+  Object.defineProperties(global, {
+    window: { value: stubWindow, configurable: true },
+    document: { value: { baseURI: stubWindow.location.href }, configurable: true },
+    cancelAnimationFrame: { value: clearTimeout, configurable: true },
+  });
+  const replace = jest.fn();
+  const location = jest.spyOn(stubWindow, 'location', 'get');
+  const getLocation = location.getMockImplementation()!;
+  location.mockImplementation(() => Object.assign(getLocation.call(stubWindow), { replace }));
+
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Stack screenOptions={{ headerShown: false }} />
+          <Redirect href="./help" />
+        </>
+      ),
+      'a/entry': function Entry() {
+        useFocusEffect(useCallback(() => router.push('/b/entry'), []));
+        return null;
+      },
+      'a/help': () => null,
+      'b/entry': () => null,
+    },
+    { initialUrl: '/a/entry' }
+  );
+
+  expect(screen).toHavePathname('/b/entry');
+  expect(replace.mock.calls).toEqual([['https://other.example/help']]);
 });

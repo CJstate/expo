@@ -125,7 +125,7 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
   React.useLayoutEffect(() => {
     for (const event of report?.events ?? []) {
       if (event.type === 'action-dispatched') {
-        event.redirect?.complete(event.state, event.browserHistoryEntryId);
+        event.redirect?.complete(event.state, event.browserHistoryEntryId, event.backSource);
       }
     }
   }, [report]);

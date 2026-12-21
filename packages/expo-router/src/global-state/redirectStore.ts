@@ -12,14 +12,17 @@ import { visitRoutes } from './stateUtils';
 
 type RedirectOptions = { relativeToDirectory: boolean; withAnchor: boolean };
 
-type RedirectVisit = {
-  href: string;
+export type RedirectVisitIdentity = {
   routeKey: string | undefined;
   entryId: string | undefined;
 };
 
-type Opening = { type: 'external'; href: string; status: 'pending' | 'open' | 'failed' };
-type Outcome = Opening | { type: 'internal'; href: string; options: RedirectOptions };
+type RedirectVisit = RedirectVisitIdentity & { href: string };
+type Opening = { href: string; status: 'pending' | 'open' | 'failed' };
+type Outcomes = {
+  internal?: { href: string; options: RedirectOptions };
+  external?: Map<string, Opening>;
+};
 
 type Attempt = {
   intent: RedirectAttempt;
@@ -41,26 +44,27 @@ export const RedirectStoreContext = createContext<ReturnType<typeof createRedire
 export function createRedirectStore() {
   const scopes = new WeakMap<object, Scope>();
   // Web can restore a route key from history, so its outcomes also belong to a browser entry.
-  const visits = new Map<string, { routeKey: string; outcomes: WeakMap<Scope, Outcome> }>();
+  const visits = new Map<string, WeakMap<Scope, Outcomes>>();
   let retainedTree: NavigationState | BrowserHistory | undefined;
 
-  function outcomesFor({ entryId, routeKey }: RedirectVisit, create = false) {
-    if (routeKey === undefined) {
+  function outcomesFor(scope: Scope, visit: RedirectVisitIdentity, create = false) {
+    const key = getVisitKey(visit);
+    if (key === undefined) {
       return undefined;
     }
-    const key = entryId ?? routeKey;
-    const visit = visits.get(key);
-    if (visit?.routeKey === routeKey) {
-      return visit.outcomes;
-    }
-    if (create) {
-      const outcomes = new WeakMap<Scope, Outcome>();
-      visits.set(key, { routeKey, outcomes });
+    let scopesForVisit = visits.get(key);
+    if (!scopesForVisit && create) {
+      scopesForVisit = new WeakMap();
+      visits.set(key, scopesForVisit);
       // Replayed reports can add visits even when the committed tree is unchanged.
       retainedTree = undefined;
-      return outcomes;
     }
-    return undefined;
+    let outcomes = scopesForVisit?.get(scope);
+    if (scopesForVisit && !outcomes && create) {
+      outcomes = {};
+      scopesForVisit.set(scope, outcomes);
+    }
+    return outcomes;
   }
 
   return {
@@ -76,9 +80,9 @@ export function createRedirectStore() {
       const retained = new Set<string>();
       if (history) {
         for (const { id, state } of history.entries) {
-          const visit = visits.get(id);
-          if (visit && findFocusedRoute(state)?.key === visit.routeKey) {
-            retained.add(id);
+          const key = getVisitKey(getRedirectVisitIdentity(state, id));
+          if (key !== undefined) {
+            retained.add(key);
           }
         }
       } else {
@@ -105,16 +109,16 @@ export function createRedirectStore() {
         scopes.set(owner, scope);
       }
       const active = scope.active;
-      if (
-        visit?.routeKey !== active?.visit?.routeKey ||
-        visit?.entryId !== active?.visit?.entryId
-      ) {
+      if (!isSameVisit(visit, active?.visit)) {
         scope.active = undefined;
       }
 
-      const outcome = visit && outcomesFor(visit)?.get(scope);
-      const opening = scope.active?.opening ?? (outcome?.type === 'external' ? outcome : undefined);
-      if (opening && opening.href === externalHref && opening.status !== 'failed') {
+      const outcomes = visit && outcomesFor(scope, visit);
+      const opening = scope.active?.opening;
+      const previousOpen = externalHref
+        ? (outcomes?.external?.get(externalHref) ?? opening)
+        : undefined;
+      if (previousOpen && previousOpen.href === externalHref && previousOpen.status !== 'failed') {
         return undefined;
       }
 
@@ -125,11 +129,7 @@ export function createRedirectStore() {
         scope.options = options;
         scope.active = undefined;
       }
-      if (
-        outcome?.type === 'internal' &&
-        outcome.options === scope.options &&
-        outcome.href === visit?.href
-      ) {
+      if (outcomes?.internal?.options === scope.options && outcomes.internal.href === visit?.href) {
         return undefined;
       }
 
@@ -147,11 +147,25 @@ export function createRedirectStore() {
   function createAttempt(scope: Scope, visit: RedirectVisit | undefined): Attempt {
     const { options } = scope;
     let completed = false;
-    const startOpen = (href: string) => {
-      const opening: Opening = { type: 'external', href, status: 'pending' };
+    const isPendingOrComplete = () =>
+      completed || (attempt.opening !== undefined && attempt.opening.status !== 'failed');
+    const startOpen: RedirectAttempt['startOpen'] = (href, resolvedVisit = visit) => {
+      if (isPendingOrComplete()) {
+        return undefined;
+      }
+      const outcomes = resolvedVisit && outcomesFor(scope, resolvedVisit, true);
+      const previousOpen = outcomes?.external?.get(href);
+      if (previousOpen && previousOpen.status !== 'failed') {
+        return undefined;
+      }
+      const opening: Opening = { href, status: 'pending' };
       attempt.opening = opening;
-      if (visit) {
-        outcomesFor(visit, true)?.set(scope, opening);
+      if (outcomes) {
+        (outcomes.external ??= new Map()).set(href, opening);
+      }
+      // The queue may have moved to another visit before resolving this href.
+      if (scope.active === attempt && !isSameVisit(visit, resolvedVisit)) {
+        scope.active = undefined;
       }
       return (succeeded: boolean) => {
         opening.status = succeeded ? 'open' : 'failed';
@@ -160,9 +174,8 @@ export function createRedirectStore() {
     const attempt: Attempt = {
       visit,
       intent: {
-        isPendingOrComplete: () =>
-          completed || (attempt.opening !== undefined && attempt.opening.status !== 'failed'),
-        complete: (state, entryId) => {
+        isPendingOrComplete,
+        complete: (state, entryId, backSource) => {
           if (completed) {
             return;
           }
@@ -170,31 +183,62 @@ export function createRedirectStore() {
           if (state && visit) {
             // A layout may stay focused on the resulting route after its redirect commits.
             const destination = getRedirectVisit(scope.href, options, state, entryId);
-            outcomesFor(destination, true)?.set(scope, {
-              type: 'internal',
-              href: destination.href,
-              options,
-            });
+            const outcome = { href: destination.href, options };
+            const destinationOutcomes = outcomesFor(scope, destination, true);
+            if (destinationOutcomes) {
+              destinationOutcomes.internal = outcome;
+            }
+            // Browser Forward can restore the page from which this back action ran.
+            const sourceOutcomes = backSource && outcomesFor(scope, backSource, true);
+            if (sourceOutcomes) {
+              sourceOutcomes.internal = outcome;
+            }
           }
         },
         startOpen,
-        trackOpen: (href, opening) => {
-          const finishOpen = startOpen(href);
-          void opening.then(
-            () => finishOpen(true),
-            (error: unknown) => {
-              finishOpen(false);
-              console.error(
-                'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
-                error
-              );
-            }
-          );
+        trackOpen: (href, open, resolvedVisit) => {
+          const finishOpen = startOpen(href, resolvedVisit);
+          if (!finishOpen) {
+            return;
+          }
+          const fail = (error: unknown) => {
+            finishOpen(false);
+            console.error(
+              'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+              error
+            );
+          };
+          try {
+            void open().then(() => finishOpen(true), fail);
+          } catch (error) {
+            fail(error);
+          }
         },
       },
     };
     return attempt;
   }
+}
+
+function getVisitKey({ entryId, routeKey }: RedirectVisitIdentity) {
+  // A browser entry can also be updated to a different focused route.
+  return entryId === undefined || routeKey === undefined
+    ? routeKey
+    : JSON.stringify([entryId, routeKey]);
+}
+
+function isSameVisit(
+  first: RedirectVisitIdentity | undefined,
+  second: RedirectVisitIdentity | undefined
+) {
+  return first?.routeKey === second?.routeKey && first?.entryId === second?.entryId;
+}
+
+export function getRedirectVisitIdentity(
+  state: NavigationState,
+  entryId: string | undefined
+): RedirectVisitIdentity {
+  return { routeKey: findFocusedRoute(state)?.key, entryId };
 }
 
 export function getRedirectVisit(
@@ -204,10 +248,10 @@ export function getRedirectVisit(
   entryId: string | undefined
 ): RedirectVisit {
   return {
-    href: href.startsWith('.')
-      ? resolveHrefStringWithSegments(href, getRouteInfoFromState(state), options)
-      : href,
-    routeKey: findFocusedRoute(state)?.key,
-    entryId,
+    href:
+      href.startsWith('.') && href !== '..' && href !== '../'
+        ? resolveHrefStringWithSegments(href, getRouteInfoFromState(state), options)
+        : href,
+    ...getRedirectVisitIdentity(state, entryId),
   };
 }

@@ -1,5 +1,6 @@
 import { mark } from '../performance';
 import type { NavigationAction, NavigationState } from '../react-navigation/native';
+import type { RedirectVisitIdentity } from './redirectStore';
 import type { RouterRegistry } from './routerRegistry';
 import type { LinkToOptions } from './types';
 
@@ -44,9 +45,16 @@ export type QueuedRoutingIntent = RoutingIntent & { actionId: number };
 
 export type RedirectAttempt = {
   isPendingOrComplete: () => boolean;
-  complete: (state?: NavigationState, browserHistoryEntryId?: string) => void;
-  startOpen: (href: string) => (succeeded: boolean) => void;
-  trackOpen: (href: string, opening: Promise<true>) => void;
+  complete: (
+    state?: NavigationState,
+    browserHistoryEntryId?: string,
+    backSource?: RedirectVisitIdentity
+  ) => void;
+  startOpen: (
+    href: string,
+    visit?: RedirectVisitIdentity
+  ) => ((succeeded: boolean) => void) | undefined;
+  trackOpen: (href: string, open: () => Promise<true>, visit?: RedirectVisitIdentity) => void;
 };
 
 // Route dispatch adds a source with object spread, which preserves enumerable symbols.
