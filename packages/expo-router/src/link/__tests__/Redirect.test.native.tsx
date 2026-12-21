@@ -260,6 +260,49 @@ it('resolves a relative string from the current document by default', async () =
   expect(screen).toHavePathname('/docs/policies/next');
 });
 
+it('resolves the same relative href after a focused route parameter changes', async () => {
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: {
+      router: {
+        redirects: [
+          { source: '/docs/a/help', destination: 'https://example.com/a' },
+          { source: '/docs/b/help', destination: 'https://example.com/b' },
+        ],
+      },
+    },
+  });
+  const openURL = jest.spyOn(ExpoLinking, 'openURL').mockResolvedValue(true);
+
+  await renderRouter(
+    {
+      _layout: () => <Stack />,
+      'docs/[section]/entry': function Entry() {
+        const { section } = useLocalSearchParams();
+        return (
+          <>
+            <Button
+              title={`Change section from ${section}`}
+              accessibilityLabel={`Change section from ${section}`}
+              onPress={() => router.setParams({ section: 'b' })}
+            />
+            <Redirect href="./help" />
+          </>
+        );
+      },
+    },
+    { initialUrl: '/docs/a/entry' }
+  );
+
+  expect(openURL.mock.calls).toEqual([['https://example.com/a']]);
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Change section from a' }));
+  expect(screen.getByRole('button', { name: 'Change section from b' })).toBeVisible();
+  expect(screen).toHavePathname('/docs/b/entry');
+  expect(openURL.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/b']]);
+});
+
 it('resolves a relative object from the directory when requested', async () => {
   await renderRouter(
     {
@@ -446,6 +489,72 @@ it('replaces once when a directory-relative Redirect rerenders during a suspende
   } finally {
     await act(() => router.setTransitionMode('preload-only'));
   }
+});
+
+it('does not rebase a layout Redirect after it replaces the focused screen', async () => {
+  await renderRouter(
+    {
+      _layout: function Layout() {
+        const pathname = usePathname();
+        const [count, setCount] = useState(0);
+        return (
+          <>
+            <Stack />
+            <Button
+              title="Refresh"
+              accessibilityLabel="Refresh"
+              onPress={() => setCount(count + 1)}
+            />
+            <Text>Refreshes: {count}</Text>
+            {pathname !== '/gate/next/next' && <Redirect href="./next" relativeToDirectory />}
+          </>
+        );
+      },
+      gate: () => <Text>Gate</Text>,
+      'gate/next': () => <Text>Destination</Text>,
+      'gate/next/next': () => <Text>Wrong destination</Text>,
+    },
+    { initialUrl: '/gate' }
+  );
+
+  expect(screen).toHavePathname('/gate/next');
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
+  expect(screen.getByText('Refreshes: 1')).toBeVisible();
+  expect(screen).toHavePathname('/gate/next');
+  expect(screen.getByText('Destination')).toBeVisible();
+});
+
+it('does not rebase a Redirect after it replaces the params of the same tab', async () => {
+  await renderRouter(
+    {
+      _layout: () => (
+        <Tabs>
+          <Tabs.Screen name="docs/[...parts]" />
+        </Tabs>
+      ),
+      'docs/[...parts]': function Docs() {
+        const pathname = usePathname();
+        const [count, setCount] = useState(0);
+        return (
+          <>
+            <Button
+              title="Refresh"
+              accessibilityLabel="Refresh"
+              onPress={() => setCount(count + 1)}
+            />
+            <Text>Refreshes: {count}</Text>
+            {pathname !== '/docs/a/next/next' && <Redirect href="./next" relativeToDirectory />}
+          </>
+        );
+      },
+    },
+    { initialUrl: '/docs/a' }
+  );
+
+  expect(screen).toHavePathname('/docs/a/next');
+  await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
+  expect(screen.getByText('Refreshes: 1')).toBeVisible();
+  expect(screen).toHavePathname('/docs/a/next');
 });
 
 it('retries a redirect when an ancestor guard opens while the source stays focused', async () => {
