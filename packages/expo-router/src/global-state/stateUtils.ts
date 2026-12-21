@@ -30,3 +30,20 @@ export function resetNavigatorState(
     index: focusedRoute ? 0 : -1,
   };
 }
+
+export function visitRoutes(
+  state: NavigationState,
+  excludePreloaded: boolean,
+  visit: (routeKey: string) => void
+) {
+  const routes = excludePreloaded
+    ? state.routes.filter((route) => !route.isPreloaded)
+    : state.routes;
+  for (let index = routes.length - 1; index >= 0; index--) {
+    const route = routes[index]!;
+    if (route.state?.stale === false) {
+      visitRoutes(route.state, excludePreloaded, visit);
+    }
+    visit(route.key);
+  }
+}

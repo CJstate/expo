@@ -40,10 +40,12 @@ import { indexNavigationTree, reduceNavigationTree, resolveOrigin } from './redu
 import type { RouterRegistry } from './routerRegistry';
 import {
   markActionEnqueuedAndReturnId,
+  redirectAttempt,
   type QueuedRoutingIntent,
+  type RedirectAction,
   type RedirectAttempt,
 } from './routingQueue';
-import { findStateByKey, resetNavigatorState } from './stateUtils';
+import { findStateByKey, resetNavigatorState, visitRoutes } from './stateUtils';
 import type { StoreRedirects } from './types';
 
 // React IDs can repeat after a reload; the session prefix keeps old browser entries distinct.
@@ -490,6 +492,11 @@ function reduceTree(
         ? []
         : removedRoutes.filter((routeKey) => config.routesWithRemovalPrevented.has(routeKey));
       const committedState = preventedRoutes.length > 0 ? state : deepFreeze(nextState);
+      const { action } = operation.payload;
+      const preventedAction: RedirectAction =
+        preventedRoutes.length > 0 && operation.redirect
+          ? { ...action, [redirectAttempt]: operation.redirect }
+          : action;
       // TODO(@ubax): add dev-only diagnostics to events for dev-tools.
       const eventsWithoutIds: NavigationTreeReportEventData[] =
         preventedRoutes.length > 0
@@ -497,7 +504,7 @@ function reduceTree(
               {
                 type: 'prevented-routes',
                 routeKeys: preventedRoutes,
-                action: operation.payload.action,
+                action: preventedAction,
               },
             ]
           : [
@@ -655,7 +662,11 @@ export function useNavigationTreeReducer({
       }
     }
   }
-  const handleAction = useLatestCallback((action: NavigationAction, originKey?: string) => {
+  const handleAction = useLatestCallback((action: RedirectAction, originKey?: string) => {
+    const redirect = action[redirectAttempt];
+    if (redirect?.isPendingOrComplete()) {
+      return;
+    }
     const payload =
       typeof action.payload === 'object' && action.payload !== null ? action.payload : undefined;
     const params =
@@ -669,6 +680,7 @@ export function useNavigationTreeReducer({
     reactDispatch({
       type: 'ACTION',
       payload: { action, originKey },
+      redirect,
       // Sync dispatches skip the routing queue, so mark the enqueue here.
       actionId: markActionEnqueuedAndReturnId(),
     });
@@ -722,7 +734,7 @@ export function useNavigationTreeReducer({
 
   return {
     state: result.state,
-    browserHistoryEntryId: result.history?.entries[result.history.index]?.id,
+    history: result.history,
     isWaitingForLayouts: result.deferred !== undefined,
     report: result.report,
     consumeReportEvents,
@@ -745,23 +757,6 @@ function getRemovedRouteKeys(current: NavigationState, next: NavigationState): s
     }
   });
   return removedRoutes;
-}
-
-function visitRoutes(
-  state: NavigationState,
-  excludePreloaded: boolean,
-  visit: (routeKey: string) => void
-) {
-  const routes = excludePreloaded
-    ? state.routes.filter((route) => !route.isPreloaded)
-    : state.routes;
-  for (let index = routes.length - 1; index >= 0; index--) {
-    const route = routes[index]!;
-    if (route.state?.stale === false) {
-      visitRoutes(route.state, excludePreloaded, visit);
-    }
-    visit(route.key);
-  }
 }
 
 function validateInitialState(

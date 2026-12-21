@@ -11,6 +11,7 @@ import {
   getRouteInfoFromState,
   getRouteInfoWithSharedFields,
 } from '../../global-state/getRouteInfoFromState';
+import { createRedirectStore, RedirectStoreContext } from '../../global-state/redirectStore';
 import { GlobalRoutesWithRemovalPreventedContext } from '../../global-state/removalPrevention';
 import { RouteInfoContext, RouteInfoProvider } from '../../global-state/routeInfoContext';
 import { RouterConfigContext } from '../../global-state/routerConfigContext';
@@ -103,7 +104,7 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
   // TODO(@ubax): consider moving this state to ExpoRoot.
   const {
     state,
-    browserHistoryEntryId,
+    history,
     isWaitingForLayouts,
     report,
     consumeReportEvents,
@@ -119,7 +120,19 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
     redirects: routerConfig?.redirects,
   });
   const [browserHistory] = React.useState(createBrowserHistoryAdapter);
+  const [redirectStore] = React.useState(createRedirectStore);
+  // Settle internal attempts before Redirect's passive focus effect observes the destination.
+  React.useLayoutEffect(() => {
+    for (const event of report?.events ?? []) {
+      if (event.type === 'action-dispatched') {
+        event.redirect?.complete(event.state, event.browserHistoryEntryId);
+      }
+    }
+  }, [report]);
   useNavigationTreeReportEvents(report, consumeReportEvents, browserHistory);
+  useClientLayoutEffect(() => {
+    redirectStore.retainVisits(state, history);
+  }, [redirectStore, report, state, history]);
   const registrySetters = React.useMemo<RouterRegistrySetters>(
     () => ({
       register(stateKey, entry) {
@@ -332,8 +345,10 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
                   <RouterRegistrySettersContext.Provider value={registrySetters}>
                     <EnsureSingleNavigator>
                       <NavigationPendingContext value={isNavigationPending || isWaitingForLayouts}>
-                        <BrowserHistoryEntryIdContext value={browserHistoryEntryId}>
-                          <ThemeProvider value={theme}>{children}</ThemeProvider>
+                        <BrowserHistoryEntryIdContext value={history?.entries[history.index]?.id}>
+                          <RedirectStoreContext value={redirectStore}>
+                            <ThemeProvider value={theme}>{children}</ThemeProvider>
+                          </RedirectStoreContext>
                         </BrowserHistoryEntryIdContext>
                       </NavigationPendingContext>
                     </EnsureSingleNavigator>

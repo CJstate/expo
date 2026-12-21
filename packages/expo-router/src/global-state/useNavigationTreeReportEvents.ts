@@ -99,7 +99,6 @@ export function useNavigationTreeReportEvents(
             }
             break;
           case 'action-dispatched':
-            event.redirect?.complete(event.state, event.browserHistoryEntryId);
             // `mark` does not throw, so it runs first and a throwing listener cannot skip it.
             mark('expo-router:action-dispatched', {
               actionType: event.action.type,

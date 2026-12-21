@@ -2,6 +2,7 @@
 import * as React from 'react';
 import { use } from 'react';
 
+import { redirectAttempt, type RedirectAction } from '../../global-state/routingQueue';
 import { useEnqueueRoutingIntent } from '../../global-state/routingQueueContext';
 import useLatestCallback from '../../utils/useLatestCallback';
 import {
@@ -49,10 +50,11 @@ export function useNavigationHelpers<
       handleAction(action);
     };
 
-    const dispatch = (action: Action) => {
+    const dispatch = (action: RedirectAction) => {
       enqueue({
         type: 'ACTION',
         payload: { action, originKey: getState().key },
+        redirect: action[redirectAttempt],
       });
     };
 

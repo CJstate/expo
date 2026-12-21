@@ -49,6 +49,11 @@ export type RedirectAttempt = {
   trackOpen: (href: string, opening: Promise<true>) => void;
 };
 
+// Route dispatch adds a source with object spread, which preserves enumerable symbols.
+export const redirectAttempt = Symbol('redirectAttempt');
+
+export type RedirectAction = NavigationAction & { [redirectAttempt]?: RedirectAttempt };
+
 let lastActionId = 0;
 
 /** Marks `expo-router:action-enqueued` and returns the id of the new action. */

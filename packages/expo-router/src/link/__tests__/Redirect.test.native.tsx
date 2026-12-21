@@ -393,6 +393,98 @@ it('preserves the previous redirect destination and its updated params on back',
   expect(screen.getByText('Wrong destination')).toBeVisible();
 });
 
+it('completes a directory-relative layout redirect when removal prevention repeats it', async () => {
+  let confirm: (() => void) | undefined;
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Stack />
+          <Redirect href="./next" relativeToDirectory />
+        </>
+      ),
+      gate: function Gate() {
+        const [dirty, setDirty] = useState(true);
+        usePreventRemove(dirty, ({ repeat }) => {
+          confirm = () => {
+            setDirty(false);
+            repeat();
+          };
+        });
+        return null;
+      },
+      'gate/next': () => null,
+      'gate/next/next': () => null,
+    },
+    { initialUrl: '/gate' }
+  );
+
+  expect(screen).toHavePathname('/gate');
+  expect(confirm).toBeDefined();
+  await act(() => confirm?.());
+  expect(screen).toHavePathname('/gate/next');
+  await act(() => confirm?.());
+  expect(screen).toHavePathname('/gate/next');
+
+  await act(() => router.push('/gate/next'));
+  expect(screen).toHavePathname('/gate/next/next');
+});
+
+it('opens an external relative alias again after popping and pushing its source', async () => {
+  const url = 'https://example.com/help';
+  const secondOpen = Promise.withResolvers<true>();
+  const thirdOpen = Promise.withResolvers<true>();
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: { router: { redirects: [{ source: '/b/help', destination: url }] } },
+  });
+  const openURL = jest
+    .spyOn(ExpoLinking, 'openURL')
+    .mockResolvedValueOnce(true)
+    .mockReturnValueOnce(secondOpen.promise)
+    .mockReturnValueOnce(thirdOpen.promise)
+    .mockResolvedValue(true);
+  const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Stack />
+          <Redirect href="./help" />
+        </>
+      ),
+      'a/entry': () => null,
+      'a/help': () => null,
+      'b/entry': () => null,
+    },
+    { initialUrl: '/a/entry' }
+  );
+
+  expect(screen).toHavePathname('/a/help');
+  await act(() => router.push('/b/entry'));
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await act(() => router.back());
+  expect(screen).toHavePathname('/a/help');
+  await act(() => router.push('/b/entry'));
+  expect(openURL.mock.calls).toEqual([[url], [url]]);
+
+  await act(() => router.back());
+  await act(() => router.push('/b/entry'));
+  expect(openURL.mock.calls).toEqual([[url], [url], [url]]);
+
+  const error = new Error('The previous open was rejected');
+  await act(() => secondOpen.reject(error));
+  expect(logError).toHaveBeenCalledWith(
+    'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+    error
+  );
+  await act(() => router.setParams({ tab: 'saved' }));
+  expect(openURL.mock.calls).toEqual([[url], [url], [url]]);
+  await act(() => thirdOpen.resolve(true));
+});
+
 it('resolves a relative object from the directory when requested', async () => {
   await renderRouter(
     {
