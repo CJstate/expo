@@ -72,15 +72,16 @@ export type StrictState = (FocusedRouteState | NavigationState | PartialState<Na
   }[];
 };
 
-export function getRouteInfoFromState(state?: StrictState, encodeCatchAll = false): UrlObject {
-  return resolveRouteInfo(state, encodeCatchAll);
-}
+type PathEncoding = 'none' | 'catch-all' | 'all';
 
 export function getNavigationHrefFromState(state: StrictState): string {
-  return resolveRouteInfo(state, true).pathnameWithParams;
+  return getRouteInfoFromState(state, 'catch-all').pathnameWithParams;
 }
 
-function resolveRouteInfo(state: StrictState | undefined, encodeCatchAll: boolean): UrlObject {
+export function getRouteInfoFromState(
+  state?: StrictState,
+  encoding: PathEncoding = 'none'
+): UrlObject {
   if (!state) return defaultRouteInfo;
 
   const index = 'index' in state ? (state.index ?? 0) : 0;
@@ -104,11 +105,7 @@ function resolveRouteInfo(state: StrictState | undefined, encodeCatchAll: boolea
 
   const { segments, params: mergedParams } = collectRouteState(route.state);
   const params = decodeParams(mergedParams);
-  const { pathname, pathParams } = resolvePathname(
-    segments,
-    params,
-    encodeCatchAll ? mergedParams : undefined
-  );
+  const { pathname, pathParams } = resolvePathname(segments, params, mergedParams, encoding);
   const { searchParams, pathnameWithParams } = serializeQueryAndHash(pathname, params, pathParams);
 
   return {
@@ -200,8 +197,10 @@ function decodeParams(params: Record<string, unknown>): Record<string, unknown> 
 function resolvePathname(
   segments: readonly string[],
   params: Record<string, unknown>,
-  rawCatchAllParams?: Record<string, unknown>
+  rawParams: Record<string, unknown>,
+  encoding: PathEncoding
 ) {
+  const formatSegment = encoding === 'all' ? encodeCatchAllSegment : String;
   const resolvedSegments = segments
     .filter((segment) => !(segment.startsWith('(') && segment.endsWith(')')))
     .map((segment): { parts: string[]; paramName?: string } => {
@@ -212,9 +211,9 @@ function resolvePathname(
           // Not founds are optional, do nothing if its not present
           return { parts: [], paramName: 'not-found' };
         } else if (Array.isArray(notFoundPath)) {
-          return { parts: notFoundPath.map(String), paramName: 'not-found' };
+          return { parts: notFoundPath.map(formatSegment), paramName: 'not-found' };
         } else {
-          return { parts: [String(notFoundPath)], paramName: 'not-found' };
+          return { parts: [formatSegment(notFoundPath)], paramName: 'not-found' };
         }
       } else if (segment.startsWith('[...') && segment.endsWith(']')) {
         let paramName = segment.slice(4, -1);
@@ -225,8 +224,8 @@ function resolvePathname(
         }
 
         // Catch-all state already contains decoded path segments.
-        const rawValues = rawCatchAllParams?.[paramName];
-        if (Array.isArray(rawValues)) {
+        const rawValues = rawParams[paramName];
+        if (encoding !== 'none' && Array.isArray(rawValues)) {
           return {
             parts: rawValues.filter(isSerializableParam).map(encodeCatchAllSegment),
             paramName,
@@ -237,9 +236,9 @@ function resolvePathname(
 
         // Catchall params are optional
         const parts = Array.isArray(values)
-          ? values.filter(isSerializableParam).map(String)
+          ? values.filter(isSerializableParam).map(formatSegment)
           : isSerializableParam(values) && values
-            ? [String(values)]
+            ? [formatSegment(values)]
             : [];
         return { parts, paramName };
       } else if (segment.startsWith('[') && segment.endsWith(']')) {
@@ -250,7 +249,7 @@ function resolvePathname(
         return {
           parts:
             isSerializableParam(value) && (value || typeof value === 'number')
-              ? [String(value)]
+              ? [formatSegment(value)]
               : [],
           paramName,
         };

@@ -312,6 +312,60 @@ it('resolves the same relative href after a focused route parameter changes', as
   ]);
 });
 
+it('reopens an external alias after an internal redirect reuses its tab', async () => {
+  const url = 'https://example.com/help';
+  const firstOpen = Promise.withResolvers<true>();
+  const secondOpen = Promise.withResolvers<true>();
+  const openURL = jest
+    .spyOn(ExpoLinking, 'openURL')
+    .mockReturnValueOnce(firstOpen.promise)
+    .mockReturnValueOnce(secondOpen.promise)
+    .mockResolvedValue(true);
+  const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: { router: { redirects: [{ source: '/docs/a/help', destination: url }] } },
+  });
+
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Tabs>
+            <Tabs.Screen name="docs/[...parts]" />
+          </Tabs>
+          <Redirect href="./help" />
+        </>
+      ),
+      'docs/[...parts]': () => null,
+    },
+    { initialUrl: '/docs/a/entry' }
+  );
+
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await act(() => router.navigate('/docs/b/entry'));
+  expect(screen).toHavePathname('/docs/b/help');
+  await act(() => router.navigate('/docs/a/entry'));
+  expect(screen).toHavePathname('/docs/a/entry');
+  expect(openURL.mock.calls).toEqual([[url], [url]]);
+
+  const error = new Error('The previous visit failed to open the URL');
+  await act(() => firstOpen.reject(error));
+  expect(logError).toHaveBeenCalledWith(
+    'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+    error
+  );
+  await act(() => router.setParams({ from: 'saved' }));
+  expect(openURL.mock.calls).toEqual([[url], [url]]);
+  await act(() => secondOpen.resolve(true));
+
+  await act(() => router.navigate('/docs/b/entry'));
+  expect(screen).toHavePathname('/docs/b/help');
+  await act(() => router.navigate('/docs/a/entry'));
+  expect(openURL.mock.calls).toEqual([[url], [url], [url]]);
+});
+
 it('redirects to the same absolute href after a push inside a mounted layout', async () => {
   const onMount = jest.fn();
   await renderRouter(
@@ -948,6 +1002,34 @@ it('distinguishes an encoded slash from a catch-all segment separator', async ()
   expect(screen.getByText('["a","b"]')).toBeVisible();
   await act(() => router.navigate('/docs/a%2Fb'));
   expect(screen.getByText('["a","b"]')).toBeVisible();
+});
+
+it('preserves the boundary between two dynamic parameters containing encoded slashes', async () => {
+  await renderRouter(
+    {
+      _layout: () => (
+        <Tabs>
+          <Tabs.Screen name="docs/[first]/[second]" />
+        </Tabs>
+      ),
+      'docs/[first]/[second]': function Docs() {
+        const { first, second } = useLocalSearchParams();
+        return (
+          <>
+            <Text>{JSON.stringify([first, second])}</Text>
+            <Redirect href="/docs/a%2Fb/c" />
+          </>
+        );
+      },
+    },
+    { initialUrl: '/docs/old/entry' }
+  );
+
+  expect(screen.getByText('["a/b","c"]')).toBeVisible();
+  expect(screen).toHavePathname('/docs/a/b/c');
+  await act(() => router.navigate('/docs/a/b%2Fc'));
+  expect(screen.getByText('["a/b","c"]')).toBeVisible();
+  expect(screen).toHavePathname('/docs/a/b/c');
 });
 
 it('ignores a directory resolution change for an absolute Redirect', async () => {

@@ -190,6 +190,8 @@ export function createRedirectStore() {
             const destinationOutcomes = outcomesFor(scope, destination, true);
             if (destinationOutcomes) {
               destinationOutcomes.internal = destination;
+              // A reused route can switch from an external alias to an internal redirect.
+              delete destinationOutcomes.external;
             }
             // Browser Forward can restore the page from which this back action ran.
             if (backSource) {
@@ -254,7 +256,7 @@ function isSameOperation(first: RedirectVisit | undefined, second: RedirectVisit
 export function getRedirectVisitIdentity(
   state: NavigationState,
   entryId: string | undefined,
-  routeInfo = getRouteInfoFromState(state, true)
+  routeInfo = getRouteInfoFromState(state, 'all')
 ): RedirectVisitIdentity {
   return { routeKey: findFocusedRoute(state)?.key, entryId, pathname: routeInfo.pathname };
 }
@@ -265,7 +267,7 @@ export function getRedirectVisit(
   state: NavigationState,
   entryId: string | undefined
 ): RedirectVisit {
-  const routeInfo = getRouteInfoFromState(state, true);
+  const routeInfo = getRouteInfoFromState(state, 'all');
   return {
     href:
       href.startsWith('.') && href !== '..' && href !== '../'
