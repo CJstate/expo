@@ -10,6 +10,7 @@ import { RootNavigationStateContext } from '../react-navigation/core/RootNavigat
 import { useNavigation } from '../react-navigation/core/useNavigation';
 import type { Href } from '../types';
 import { useFocusEffect } from '../useFocusEffect';
+import { shouldLinkExternally } from '../utils/url';
 import { resolveHref, resolveHrefStringWithSegments } from './href';
 import { useIsPreview } from './preview/PreviewRouteContext';
 
@@ -80,10 +81,10 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
   // Effect replay must reuse the attempt even before a queued navigation commits.
   const attempt = useRef<
     | (RedirectAttempt & {
-        href: string;
-        relativeToDirectory: boolean;
-        withAnchor: boolean;
-        sourceKey?: string;
+        readonly href: string;
+        readonly relativeToDirectory: boolean;
+        readonly withAnchor: boolean;
+        readonly completedRoutes?: WeakMap<object, string>;
         resolvedHref?: string;
       })
     | undefined
@@ -106,25 +107,43 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
 
     try {
       const path = resolveHref(href);
+      const isExternal = shouldLinkExternally(path);
+      const options = {
+        relativeToDirectory: !isExternal && relativeToDirectory,
+        withAnchor: !isExternal && withAnchor,
+      };
       // The router handles these two paths as back actions.
-      const sourceKey =
-        rootState && path !== '..' && path !== '../' ? findFocusedRoute(rootState)?.key : undefined;
-      const resolvedHref = sourceKey
-        ? resolveHrefStringWithSegments(path, getRouteInfoFromState(rootState), {
-            relativeToDirectory,
-          })
-        : undefined;
+      const isRelative = path.startsWith('.') && path !== '..' && path !== '../';
+      const resolvedHref =
+        isRelative && rootState
+          ? resolveHrefStringWithSegments(path, getRouteInfoFromState(rootState), options)
+          : undefined;
+      const previousAttempt = attempt.current;
+      const sameConfiguration =
+        previousAttempt?.href === path &&
+        previousAttempt.relativeToDirectory === options.relativeToDirectory &&
+        previousAttempt.withAnchor === options.withAnchor;
       if (
-        attempt.current?.href !== path ||
-        attempt.current.relativeToDirectory !== relativeToDirectory ||
-        attempt.current.withAnchor !== withAnchor ||
-        // A layout can stay focused after its redirect replaces the leaf screen.
-        (sourceKey !== undefined &&
-          attempt.current.sourceKey === sourceKey &&
-          attempt.current.resolvedHref !== resolvedHref &&
+        !sameConfiguration ||
+        (resolvedHref !== undefined &&
+          previousAttempt.resolvedHref !== resolvedHref &&
           // A render can replay the effect before the previous action is reported.
-          attempt.current.isPendingOrComplete())
+          previousAttempt.isPendingOrComplete())
       ) {
+        const completedRoutes =
+          (sameConfiguration ? previousAttempt.completedRoutes : undefined) ??
+          (isRelative ? new WeakMap<object, string>() : undefined);
+        const focusedRoute = rootState && completedRoutes && findFocusedRoute(rootState);
+        // Back can restore a screen where this redirect already completed.
+        if (
+          sameConfiguration &&
+          focusedRoute &&
+          resolvedHref !== undefined &&
+          completedRoutes?.get(focusedRoute) === resolvedHref
+        ) {
+          previousAttempt.resolvedHref = resolvedHref;
+          return;
+        }
         let status: 'pending' | 'complete' | undefined;
         const startOpen = () => {
           status = 'pending';
@@ -134,24 +153,23 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
         };
         const nextAttempt: NonNullable<typeof attempt.current> = {
           href: path,
-          relativeToDirectory,
-          withAnchor,
-          sourceKey,
+          ...options,
+          completedRoutes,
           resolvedHref,
           isPendingOrComplete: () => status !== undefined,
           complete: (state) => {
             status = 'complete';
-            // A replace can update params on the same screen, for example in tabs.
-            if (
-              state &&
-              nextAttempt.sourceKey !== undefined &&
-              findFocusedRoute(state)?.key === nextAttempt.sourceKey
-            ) {
+            // A layout can stay focused after its own redirect changes the leaf.
+            if (state && completedRoutes) {
               nextAttempt.resolvedHref = resolveHrefStringWithSegments(
                 path,
                 getRouteInfoFromState(state),
-                { relativeToDirectory }
+                options
               );
+              const focusedRoute = findFocusedRoute(state);
+              if (focusedRoute) {
+                completedRoutes.set(focusedRoute, nextAttempt.resolvedHref);
+              }
             }
           },
           startOpen,
@@ -171,11 +189,10 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
         };
         attempt.current = nextAttempt;
       }
-      if (!attempt.current.isPendingOrComplete()) {
-        if (attempt.current.sourceKey === sourceKey) {
-          attempt.current.resolvedHref = resolvedHref;
-        }
-        linkTo(path, { event: 'REPLACE', relativeToDirectory, withAnchor }, attempt.current);
+      const currentAttempt = attempt.current;
+      if (currentAttempt && !currentAttempt.isPendingOrComplete()) {
+        currentAttempt.resolvedHref = resolvedHref;
+        linkTo(path, { event: 'REPLACE', ...options }, currentAttempt);
       }
     } catch (error) {
       console.error(error);

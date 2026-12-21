@@ -1,7 +1,7 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import Constants from 'expo-constants';
 import * as ExpoLinking from 'expo-linking';
-import { createContext, StrictMode, use, useState } from 'react';
+import { createContext, StrictMode, use, useEffect, useState } from 'react';
 import { Button, Linking, Text } from 'react-native';
 
 import {
@@ -303,6 +303,82 @@ it('resolves the same relative href after a focused route parameter changes', as
   expect(openURL.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/b']]);
 });
 
+it('resolves the same relative href after a push inside a mounted layout', async () => {
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: {
+      router: {
+        redirects: [
+          { source: '/docs/a/help', destination: 'https://example.com/a' },
+          { source: '/docs/b/help', destination: 'https://example.com/b' },
+        ],
+      },
+    },
+  });
+  const openURL = jest.spyOn(ExpoLinking, 'openURL').mockResolvedValue(true);
+  const onMount = jest.fn();
+
+  await renderRouter(
+    {
+      _layout: function Layout() {
+        const pathname = usePathname();
+        useEffect(() => {
+          onMount();
+        }, []);
+        return (
+          <>
+            <Stack />
+            <Text>{pathname}</Text>
+            <Redirect href="./help" />
+          </>
+        );
+      },
+      'docs/[section]/entry': () => null,
+    },
+    { initialUrl: '/docs/a/entry' }
+  );
+
+  expect(openURL.mock.calls).toEqual([['https://example.com/a']]);
+
+  await act(() => router.push('/docs/b/entry'));
+
+  expect(onMount).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('/docs/b/entry')).toBeVisible();
+  expect(openURL.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/b']]);
+});
+
+it('preserves the previous redirect destination when going back inside a mounted layout', async () => {
+  const onMount = jest.fn();
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Stack />
+          <Redirect href="./help" />
+        </>
+      ),
+      'docs/[section]/entry': () => null,
+      'docs/[section]/help': function Help() {
+        const { section } = useLocalSearchParams();
+        useEffect(() => {
+          onMount(section);
+        }, [section]);
+        return <Text>Help for {section}</Text>;
+      },
+    },
+    { initialUrl: '/docs/a/entry' }
+  );
+
+  expect(screen.getByText('Help for a')).toBeVisible();
+  await act(() => router.push('/docs/b/entry'));
+  expect(screen.getByText('Help for b')).toBeVisible();
+  await act(() => router.back());
+
+  expect(screen.getByText('Help for a')).toBeVisible();
+  expect(onMount.mock.calls).toEqual([['a'], ['b']]);
+});
+
 it('resolves a relative object from the directory when requested', async () => {
   await renderRouter(
     {
@@ -491,7 +567,7 @@ it('replaces once when a directory-relative Redirect rerenders during a suspende
   }
 });
 
-it('does not rebase a layout Redirect after it replaces the focused screen', async () => {
+it('does not replay a layout Redirect after it replaces the focused screen', async () => {
   await renderRouter(
     {
       _layout: function Layout() {
@@ -524,7 +600,7 @@ it('does not rebase a layout Redirect after it replaces the focused screen', asy
   expect(screen.getByText('Destination')).toBeVisible();
 });
 
-it('does not rebase a Redirect after it replaces the params of the same tab', async () => {
+it('does not replay a Redirect after it replaces the params of the same tab', async () => {
   await renderRouter(
     {
       _layout: () => (
@@ -651,7 +727,7 @@ it('opens an external href once when the focused route rerenders after a button 
   expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
 });
 
-it('does not reopen an external href when relativeToDirectory changes from omitted to false', async () => {
+it('does not reopen an external href when relativeToDirectory changes', async () => {
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
 
   await renderRouter({
@@ -660,9 +736,9 @@ it('does not reopen an external href when relativeToDirectory changes from omitt
       return (
         <>
           <Button
-            title="Use document default"
-            accessibilityLabel="Use document default"
-            onPress={() => setRelativeToDirectory(false)}
+            title="Change relative resolution"
+            accessibilityLabel="Change relative resolution"
+            onPress={() => setRelativeToDirectory(relativeToDirectory === false)}
           />
           <Redirect href="https://example.com/help" relativeToDirectory={relativeToDirectory} />
         </>
@@ -671,11 +747,14 @@ it('does not reopen an external href when relativeToDirectory changes from omitt
   });
 
   expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
-  await fireEvent.press(screen.getByRole('button', { name: 'Use document default' }));
+  const changeResolution = screen.getByRole('button', { name: 'Change relative resolution' });
+  await fireEvent.press(changeResolution);
+  expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+  await fireEvent.press(changeResolution);
   expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
 });
 
-it('does not reopen an external href when withAnchor changes from omitted to false', async () => {
+it('does not reopen an external href when withAnchor changes', async () => {
   const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
 
   await renderRouter({
@@ -684,9 +763,9 @@ it('does not reopen an external href when withAnchor changes from omitted to fal
       return (
         <>
           <Button
-            title="Use anchor default"
-            accessibilityLabel="Use anchor default"
-            onPress={() => setWithAnchor(false)}
+            title="Change anchor option"
+            accessibilityLabel="Change anchor option"
+            onPress={() => setWithAnchor(withAnchor === false)}
           />
           <Redirect href="https://example.com/help" withAnchor={withAnchor} />
         </>
@@ -695,7 +774,10 @@ it('does not reopen an external href when withAnchor changes from omitted to fal
   });
 
   expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
-  await fireEvent.press(screen.getByRole('button', { name: 'Use anchor default' }));
+  const changeAnchor = screen.getByRole('button', { name: 'Change anchor option' });
+  await fireEvent.press(changeAnchor);
+  expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+  await fireEvent.press(changeAnchor);
   expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
 });
 
