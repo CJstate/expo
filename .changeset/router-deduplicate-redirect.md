@@ -2,4 +2,4 @@
 'expo-router': patch
 ---
 
-Prevent duplicate redirects during rerenders and effect replay while allowing relative redirects to run again when navigation or route parameters change their destination.
+Prevent duplicate redirects during rerenders, effect replay, and history traversal while allowing a redirect to run again when its destination changes.

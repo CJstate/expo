@@ -125,6 +125,7 @@ type NavigationTreeReportEventData =
       state: NavigationState;
       actionId: number;
       redirect?: RedirectAttempt;
+      browserHistoryEntryId?: string;
     }
   | {
       type: 'route-preloaded';
@@ -248,7 +249,8 @@ function reduceQueuedOperation(
 
 function applyHistoryProjection(
   result: NavigationTreeResult,
-  projection: BrowserHistoryProjection
+  projection: BrowserHistoryProjection,
+  redirect?: RedirectAttempt
 ): NavigationTreeResult {
   const previous = result.history;
   let { history } = projection;
@@ -258,6 +260,26 @@ function applyHistoryProjection(
     previous.entries[previous.index]!.id !== history.entries[history.index]!.id
   ) {
     history = { ...history, visit: previous.visit + 1 };
+  }
+  const events = result.report?.events;
+  const lastEvent = events?.at(-1);
+  // The committed redirect destination belongs to the entry selected by this projection.
+  if (
+    history &&
+    redirect &&
+    events &&
+    lastEvent?.type === 'action-dispatched' &&
+    lastEvent.redirect === redirect
+  ) {
+    result = {
+      ...result,
+      report: {
+        events: [
+          ...events.slice(0, -1),
+          { ...lastEvent, browserHistoryEntryId: history.entries[history.index]!.id },
+        ],
+      },
+    };
   }
   return appendReportEvents({ ...result, history }, projection.events);
 }
@@ -325,7 +347,7 @@ function reduceOperation(
           next.browserHistoryAction,
           replay
         );
-  return applyHistoryProjection(next, projected);
+  return applyHistoryProjection(next, projected, redirect);
 }
 
 // Browser changes are handled above because they restore tracked history and may call this
@@ -700,6 +722,7 @@ export function useNavigationTreeReducer({
 
   return {
     state: result.state,
+    browserHistoryEntryId: result.history?.entries[result.history.index]?.id,
     isWaitingForLayouts: result.deferred !== undefined,
     report: result.report,
     consumeReportEvents,

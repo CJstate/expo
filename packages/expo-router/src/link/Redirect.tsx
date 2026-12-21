@@ -3,11 +3,18 @@
 import { use, useInsertionEffect, useRef } from 'react';
 
 import { findFocusedRoute } from '../fork/findFocusedRoute';
+import { resolveRedirects } from '../getRoutesRedirects';
 import { getRouteInfoFromState } from '../global-state/getRouteInfoFromState';
+import { RouterConfigContext } from '../global-state/routerConfigContext';
 import type { RedirectAttempt } from '../global-state/routingQueue';
+import type { LinkToOptions, StoreRedirects } from '../global-state/types';
 import { useRouterActions } from '../global-state/useRouterActions';
-import { RootNavigationStateContext } from '../react-navigation/core/RootNavigationStateContext';
+import {
+  BrowserHistoryEntryIdContext,
+  RootNavigationStateContext,
+} from '../react-navigation/core/RootNavigationStateContext';
 import { useNavigation } from '../react-navigation/core/useNavigation';
+import type { NavigationState } from '../react-navigation/routers';
 import type { Href } from '../types';
 import { useFocusEffect } from '../useFocusEffect';
 import { shouldLinkExternally } from '../utils/url';
@@ -49,6 +56,11 @@ export type RedirectProps = {
   withAnchor?: boolean;
 };
 
+type RelativeDestination = {
+  href: string;
+  routeIdentity?: string;
+};
+
 /**
  * Redirects to the `href` as soon as the component is mounted.
  *
@@ -76,17 +88,21 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
   const { linkTo } = useRouterActions();
   const navigation = useNavigation();
   const isPreview = useIsPreview();
+  const redirects = use(RouterConfigContext)?.redirects;
   const pathname = typeof href === 'string' ? href : href.pathname;
   const rootState = pathname?.startsWith('.') ? use(RootNavigationStateContext) : undefined;
+  const historyEntryId = rootState && use(BrowserHistoryEntryIdContext);
   // Effect replay must reuse the attempt even before a queued navigation commits.
   const attempt = useRef<
-    | (RedirectAttempt & {
+    | {
         readonly href: string;
         readonly relativeToDirectory: boolean;
         readonly withAnchor: boolean;
-        readonly completedRoutes?: WeakMap<object, string>;
-        resolvedHref?: string;
-      })
+        readonly completedRoutes?: Map<string, string>;
+        readonly intent: RedirectAttempt;
+        openedHref?: string;
+        relative?: RelativeDestination;
+      }
     | undefined
   >(undefined);
 
@@ -114,38 +130,48 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
       };
       // The router handles these two paths as back actions.
       const isRelative = path.startsWith('.') && path !== '..' && path !== '../';
-      const resolvedHref =
+      const relative =
         isRelative && rootState
-          ? resolveHrefStringWithSegments(path, getRouteInfoFromState(rootState), options)
+          ? resolveRelativeDestination(path, options, rootState, historyEntryId)
           : undefined;
       const previousAttempt = attempt.current;
+      const openedHref = previousAttempt?.openedHref;
+      // Only an open reported by the router can make navigation options irrelevant.
+      const sameExternalUrl =
+        openedHref !== undefined &&
+        openedHref === getExternalHref(relative?.href ?? path, redirects);
       const sameConfiguration =
         previousAttempt?.href === path &&
-        previousAttempt.relativeToDirectory === options.relativeToDirectory &&
-        previousAttempt.withAnchor === options.withAnchor;
+        (sameExternalUrl ||
+          (previousAttempt.relativeToDirectory === options.relativeToDirectory &&
+            previousAttempt.withAnchor === options.withAnchor));
+      // Route keys survive parameter updates and history restoration.
+      if (
+        sameConfiguration &&
+        relative?.routeIdentity &&
+        previousAttempt.completedRoutes?.get(relative.routeIdentity) === relative.href
+      ) {
+        previousAttempt.relative = relative;
+        return;
+      }
+      const changedRelativeDestination =
+        relative !== undefined &&
+        (previousAttempt?.relative?.href !== relative.href ||
+          (previousAttempt.completedRoutes?.size &&
+            previousAttempt.relative.routeIdentity !== relative.routeIdentity));
       if (
         !sameConfiguration ||
-        (resolvedHref !== undefined &&
-          previousAttempt.resolvedHref !== resolvedHref &&
+        (!sameExternalUrl &&
+          (openedHref !== undefined || changedRelativeDestination) &&
           // A render can replay the effect before the previous action is reported.
-          previousAttempt.isPendingOrComplete())
+          previousAttempt.intent.isPendingOrComplete())
       ) {
         const completedRoutes =
           (sameConfiguration ? previousAttempt.completedRoutes : undefined) ??
-          (isRelative ? new WeakMap<object, string>() : undefined);
-        const focusedRoute = rootState && completedRoutes && findFocusedRoute(rootState);
-        // Back can restore a screen where this redirect already completed.
-        if (
-          sameConfiguration &&
-          focusedRoute &&
-          resolvedHref !== undefined &&
-          completedRoutes?.get(focusedRoute) === resolvedHref
-        ) {
-          previousAttempt.resolvedHref = resolvedHref;
-          return;
-        }
+          (isRelative ? new Map<string, string>() : undefined);
         let status: 'pending' | 'complete' | undefined;
-        const startOpen = () => {
+        const startOpen = (href: string) => {
+          nextAttempt.openedHref = href;
           status = 'pending';
           return (succeeded: boolean) => {
             status = succeeded ? 'complete' : undefined;
@@ -155,48 +181,79 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
           href: path,
           ...options,
           completedRoutes,
-          resolvedHref,
-          isPendingOrComplete: () => status !== undefined,
-          complete: (state) => {
-            status = 'complete';
-            // A layout can stay focused after its own redirect changes the leaf.
-            if (state && completedRoutes) {
-              nextAttempt.resolvedHref = resolveHrefStringWithSegments(
-                path,
-                getRouteInfoFromState(state),
-                options
+          relative,
+          intent: {
+            isPendingOrComplete: () => status !== undefined,
+            complete: (state, entryId) => {
+              status = 'complete';
+              nextAttempt.openedHref = undefined;
+              // A layout can stay focused after its own redirect changes the leaf.
+              if (state && completedRoutes) {
+                const destination = resolveRelativeDestination(path, options, state, entryId);
+                nextAttempt.relative = destination;
+                if (destination.routeIdentity) {
+                  completedRoutes.set(destination.routeIdentity, destination.href);
+                }
+              }
+            },
+            startOpen,
+            trackOpen: (href, opening) => {
+              const finishOpen = startOpen(href);
+              void opening.then(
+                () => finishOpen(true),
+                (error: unknown) => {
+                  finishOpen(false);
+                  console.error(
+                    'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+                    error
+                  );
+                }
               );
-              const focusedRoute = findFocusedRoute(state);
-              if (focusedRoute) {
-                completedRoutes.set(focusedRoute, nextAttempt.resolvedHref);
-              }
-            }
-          },
-          startOpen,
-          trackOpen: (opening) => {
-            const finishOpen = startOpen();
-            void opening.then(
-              () => finishOpen(true),
-              (error: unknown) => {
-                finishOpen(false);
-                console.error(
-                  'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
-                  error
-                );
-              }
-            );
+            },
           },
         };
         attempt.current = nextAttempt;
       }
       const currentAttempt = attempt.current;
-      if (currentAttempt && !currentAttempt.isPendingOrComplete()) {
-        currentAttempt.resolvedHref = resolvedHref;
-        linkTo(path, { event: 'REPLACE', ...options }, currentAttempt);
+      if (currentAttempt && !currentAttempt.intent.isPendingOrComplete()) {
+        currentAttempt.relative = relative;
+        linkTo(path, { event: 'REPLACE', ...options }, currentAttempt.intent);
       }
     } catch (error) {
       console.error(error);
     }
   });
   return null;
+}
+
+function resolveRelativeDestination(
+  href: string,
+  options: LinkToOptions,
+  state: NavigationState,
+  historyEntryId: string | undefined
+): RelativeDestination {
+  const key = findFocusedRoute(state)?.key;
+  // A new browser entry can reuse a route key from a discarded history branch.
+  return {
+    href: resolveHrefStringWithSegments(href, getRouteInfoFromState(state), options),
+    routeIdentity: key && (historyEntryId ? `${historyEntryId}/${key}` : key),
+  };
+}
+
+function getExternalHref(href: string, redirects: StoreRedirects[] | undefined) {
+  if (shouldLinkExternally(href)) {
+    return href.startsWith('//') && process.env.EXPO_OS !== 'web' ? `https:${href}` : href;
+  }
+  if (href === '..' || href === '../') {
+    return undefined;
+  }
+  try {
+    const resolved = resolveRedirects(href, redirects);
+    if (typeof resolved !== 'string') {
+      return resolved.externalHref;
+    }
+  } catch {
+    // Let the navigation reducer report alias resolution errors.
+  }
+  return undefined;
 }

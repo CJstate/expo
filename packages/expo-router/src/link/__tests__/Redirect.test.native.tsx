@@ -348,35 +348,49 @@ it('resolves the same relative href after a push inside a mounted layout', async
   expect(openURL.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/b']]);
 });
 
-it('preserves the previous redirect destination when going back inside a mounted layout', async () => {
+it('preserves the previous redirect destination and its updated params on back', async () => {
   const onMount = jest.fn();
   await renderRouter(
     {
-      _layout: () => (
-        <>
-          <Stack />
-          <Redirect href="./help" />
-        </>
-      ),
+      _layout: function Layout() {
+        const pathname = usePathname();
+        return (
+          <>
+            <Stack />
+            {!pathname.endsWith('/next/next') && <Redirect href="./next" relativeToDirectory />}
+          </>
+        );
+      },
       'docs/[section]/entry': () => null,
-      'docs/[section]/help': function Help() {
-        const { section } = useLocalSearchParams();
+      'docs/[section]/entry/next': function Help() {
+        const { section, tab } = useLocalSearchParams();
         useEffect(() => {
           onMount(section);
         }, [section]);
-        return <Text>Help for {section}</Text>;
+        return (
+          <Text>
+            Help for {section}: {tab ?? 'default'}
+          </Text>
+        );
       },
+      'docs/[section]/entry/next/next': () => <Text>Wrong destination</Text>,
     },
     { initialUrl: '/docs/a/entry' }
   );
 
-  expect(screen.getByText('Help for a')).toBeVisible();
+  expect(screen.getByText('Help for a: default')).toBeVisible();
+  await act(() => router.setParams({ tab: 'saved' }));
+  expect(screen.getByText('Help for a: saved')).toBeVisible();
   await act(() => router.push('/docs/b/entry'));
-  expect(screen.getByText('Help for b')).toBeVisible();
+  expect(screen.getByText('Help for b: default')).toBeVisible();
   await act(() => router.back());
 
-  expect(screen.getByText('Help for a')).toBeVisible();
+  expect(screen.getByText('Help for a: saved')).toBeVisible();
+  expect(screen).toHavePathnameWithParams('/docs/a/entry/next?tab=saved');
   expect(onMount.mock.calls).toEqual([['a'], ['b']]);
+
+  await act(() => router.push('/docs/a/entry/next'));
+  expect(screen.getByText('Wrong destination')).toBeVisible();
 });
 
 it('resolves a relative object from the directory when requested', async () => {
@@ -869,6 +883,74 @@ it('retries a rejected external open resolved from a configured redirect', async
 
   await fireEvent.press(screen.getByRole('button', { name: 'Increment' }));
   expect(openURL.mock.calls).toEqual([[url], [url]]);
+});
+
+it('ignores option changes that preserve an external alias URL', async () => {
+  const { promise, resolve } = Promise.withResolvers<true>();
+  const url = 'https://example.com/help';
+  const otherUrl = 'https://example.com/contact';
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: {
+      router: {
+        redirects: [
+          { source: '/help', destination: url },
+          { source: '/home/help', destination: url },
+          { source: '/contact', destination: otherUrl },
+        ],
+      },
+    },
+  });
+  const openURL = jest.spyOn(ExpoLinking, 'openURL').mockReturnValueOnce(promise);
+  openURL.mockResolvedValue(true);
+
+  await renderRouter(
+    {
+      home: function Home() {
+        const [withAnchor, setWithAnchor] = useState(false);
+        const [relativeToDirectory, setRelativeToDirectory] = useState(false);
+        const [href, setHref] = useState<Href>('./help');
+        return (
+          <>
+            <Button
+              title="Toggle anchor"
+              accessibilityLabel="Toggle anchor"
+              onPress={() => setWithAnchor(!withAnchor)}
+            />
+            <Button
+              title="Resolve from directory"
+              accessibilityLabel="Resolve from directory"
+              onPress={() => setRelativeToDirectory(true)}
+            />
+            <Button
+              title="Contact"
+              accessibilityLabel="Contact"
+              onPress={() => setHref('/contact')}
+            />
+            <Redirect
+              href={href}
+              withAnchor={withAnchor}
+              relativeToDirectory={relativeToDirectory}
+            />
+          </>
+        );
+      },
+    },
+    { initialUrl: '/home' }
+  );
+
+  expect(openURL.mock.calls).toEqual([[url]]);
+  const toggleAnchor = screen.getByRole('button', { name: 'Toggle anchor' });
+  await fireEvent.press(toggleAnchor);
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await act(() => resolve(true));
+  await fireEvent.press(toggleAnchor);
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Resolve from directory' }));
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Contact' }));
+  expect(openURL.mock.calls).toEqual([[url], [otherUrl]]);
 });
 
 it('opens an external href and redirects when href changes while focused', async () => {

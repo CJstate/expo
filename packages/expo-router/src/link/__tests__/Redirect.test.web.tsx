@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createContext, StrictMode, use, useState } from 'react';
 
 import { ExpoRoot } from '../../ExpoRoot';
+import { useLocalSearchParams, usePathname } from '../../hooks';
 import { router } from '../../imperative-api';
 import { Stack } from '../../layouts/Stack';
 import { useFocusEffect as useEagerFocusEffect } from '../../react-navigation/core/useFocusEffect';
@@ -107,4 +108,56 @@ it('replaces the initial entry once for a directory-relative Redirect in Strict 
   expect(window.location.pathname).toBe('/gate/next');
   const destinations = replaceState.mock.calls.map(([, , href]) => href);
   expect(destinations.filter((href) => href === '/gate/next')).toEqual(['/gate/next']);
+});
+
+it('preserves settled destinations when browser history restores a mounted layout', async () => {
+  window.history.replaceState(null, '', '/a/entry');
+  const context = getMockContext({
+    _layout: function Layout() {
+      const pathname = usePathname();
+      return (
+        <>
+          <Stack screenOptions={{ headerShown: false }} />
+          {!pathname.endsWith('/next/next') && <Redirect href="./next" relativeToDirectory />}
+        </>
+      );
+    },
+    '[section]/entry': () => null,
+    '[section]/entry/next': function Help() {
+      const { section, tab } = useLocalSearchParams();
+      return (
+        <div>
+          Help for {section}: {tab ?? 'default'}
+        </div>
+      );
+    },
+    '[section]/entry/next/next': () => <div>Wrong destination</div>,
+  });
+  render(<ExpoRoot context={context} location="/a/entry" />);
+
+  expect(await screen.findByText('Help for a: default')).toBeVisible();
+  await act(() => router.setParams({ tab: 'saved' }));
+  expect(window.location.pathname + window.location.search).toBe('/a/entry/next?tab=saved');
+
+  await act(() => router.push('/b/entry'));
+  expect(window.location.pathname).toBe('/b/entry/next');
+  await act(() => window.history.back());
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe('/a/entry/next?tab=saved');
+    expect(screen.getByText('Help for a: saved')).toBeVisible();
+  });
+
+  await act(() => window.history.forward());
+  await waitFor(() => {
+    expect(window.location.pathname).toBe('/b/entry/next');
+    expect(screen.getByText('Help for b: default')).toBeVisible();
+  });
+
+  await act(() => window.history.back());
+  await waitFor(() => expect(screen.getByText('Help for a: saved')).toBeVisible());
+  await act(() => {
+    router.push('/b/entry');
+    router.replace('/b/entry/next');
+  });
+  expect(window.location.pathname).toBe('/b/entry/next/next');
 });

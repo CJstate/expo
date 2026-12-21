@@ -99,7 +99,7 @@ export function useNavigationTreeReportEvents(
             }
             break;
           case 'action-dispatched':
-            event.redirect?.complete(event.state);
+            event.redirect?.complete(event.state, event.browserHistoryEntryId);
             // `mark` does not throw, so it runs first and a throwing listener cannot skip it.
             mark('expo-router:action-dispatched', {
               actionType: event.action.type,
@@ -136,11 +136,11 @@ export function useNavigationTreeReportEvents(
                 browserHistory.apply({
                   op: 'replace-location',
                   href: event.href,
-                  onResult: event.redirect?.startOpen(),
+                  onResult: event.redirect?.startOpen(event.href),
                 });
               } else {
                 const opening = Linking.openURL(event.href);
-                event.redirect?.trackOpen(opening);
+                event.redirect?.trackOpen(event.href, opening);
               }
             }
             break;

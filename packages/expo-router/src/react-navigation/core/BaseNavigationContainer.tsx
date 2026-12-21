@@ -40,7 +40,10 @@ import { EnsureSingleNavigator } from './EnsureSingleNavigator';
 import { NavigationBuilderContext } from './NavigationBuilderContext';
 import { NavigationContainerRefContext } from './NavigationContainerRefContext';
 import { NavigationStateContext } from './NavigationStateContext';
-import { RootNavigationStateContext } from './RootNavigationStateContext';
+import {
+  BrowserHistoryEntryIdContext,
+  RootNavigationStateContext,
+} from './RootNavigationStateContext';
 import { checkDuplicateRouteNames } from './checkDuplicateRouteNames';
 import { checkSerializable } from './checkSerializable';
 import { NOT_INITIALIZED_ERROR } from './createNavigationContainerRef';
@@ -100,6 +103,7 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
   // TODO(@ubax): consider moving this state to ExpoRoot.
   const {
     state,
+    browserHistoryEntryId,
     isWaitingForLayouts,
     report,
     consumeReportEvents,
@@ -328,7 +332,9 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
                   <RouterRegistrySettersContext.Provider value={registrySetters}>
                     <EnsureSingleNavigator>
                       <NavigationPendingContext value={isNavigationPending || isWaitingForLayouts}>
-                        <ThemeProvider value={theme}>{children}</ThemeProvider>
+                        <BrowserHistoryEntryIdContext value={browserHistoryEntryId}>
+                          <ThemeProvider value={theme}>{children}</ThemeProvider>
+                        </BrowserHistoryEntryIdContext>
                       </NavigationPendingContext>
                     </EnsureSingleNavigator>
                   </RouterRegistrySettersContext.Provider>

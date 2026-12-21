@@ -24,7 +24,7 @@ afterEach(async () => {
   Reflect.deleteProperty(global, 'window');
 });
 
-it('retries an external alias on the next focused render after browser replacement throws', async () => {
+it('retries a failed external alias and ignores anchor changes after replacement succeeds', async () => {
   reset();
   Object.defineProperties(global, {
     window: { value: stubWindow, configurable: true },
@@ -43,8 +43,8 @@ it('retries an external alias on the next focused render after browser replaceme
 
   await renderRouter({
     index: function Home() {
-      useLocalSearchParams();
-      return <Redirect href="/help" />;
+      const { anchor } = useLocalSearchParams();
+      return <Redirect href="/help" withAnchor={anchor === '1'} />;
     },
   });
 
@@ -52,6 +52,7 @@ it('retries an external alias on the next focused render after browser replaceme
   expect(replace.mock.calls).toEqual([['https://other.example/help']]);
 
   await act(() => router.setParams({ retry: '1' }));
+  await act(() => router.setParams({ anchor: '1' }));
 
   expect(replace.mock.calls).toEqual([
     ['https://other.example/help'],

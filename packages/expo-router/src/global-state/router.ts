@@ -193,7 +193,7 @@ function linkToImpl(
     }
 
     const opening = Linking.openURL(href);
-    redirect?.trackOpen(opening);
+    redirect?.trackOpen(href, opening);
     return;
   }
 
