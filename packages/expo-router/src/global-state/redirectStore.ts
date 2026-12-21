@@ -12,7 +12,7 @@ import { visitRoutes } from './stateUtils';
 
 type RedirectOptions = { relativeToDirectory: boolean; withAnchor: boolean };
 
-type RelativeDestination = {
+type RedirectVisit = {
   href: string;
   routeKey: string | undefined;
   entryId: string | undefined;
@@ -23,7 +23,7 @@ type Outcome = Opening | { type: 'internal'; href: string; options: RedirectOpti
 
 type Attempt = {
   intent: RedirectAttempt;
-  relative: RelativeDestination | undefined;
+  visit: RedirectVisit | undefined;
   opening?: Opening;
 };
 
@@ -42,9 +42,9 @@ export function createRedirectStore() {
   const scopes = new WeakMap<object, Scope>();
   // Web can restore a route key from history, so its outcomes also belong to a browser entry.
   const visits = new Map<string, { routeKey: string; outcomes: WeakMap<Scope, Outcome> }>();
+  let retainedTree: NavigationState | BrowserHistory | undefined;
 
-  function outcomesFor(relative: RelativeDestination, create = false) {
-    const { entryId, routeKey } = relative;
+  function outcomesFor({ entryId, routeKey }: RedirectVisit, create = false) {
     if (routeKey === undefined) {
       return undefined;
     }
@@ -56,6 +56,8 @@ export function createRedirectStore() {
     if (create) {
       const outcomes = new WeakMap<Scope, Outcome>();
       visits.set(key, { routeKey, outcomes });
+      // Replayed reports can add visits even when the committed tree is unchanged.
+      retainedTree = undefined;
       return outcomes;
     }
     return undefined;
@@ -67,7 +69,8 @@ export function createRedirectStore() {
     },
 
     retainVisits(state: NavigationState, history: BrowserHistory | undefined) {
-      if (visits.size === 0) {
+      const tree = history ?? state;
+      if (visits.size === 0 || retainedTree === tree) {
         return;
       }
       const retained = new Set<string>();
@@ -86,13 +89,14 @@ export function createRedirectStore() {
           visits.delete(key);
         }
       }
+      retainedTree = visits.size > 0 ? tree : undefined;
     },
 
     getAttempt(
       owner: object,
       href: string,
       options: RedirectOptions,
-      relative: RelativeDestination | undefined,
+      visit: RedirectVisit | undefined,
       externalHref: string | undefined
     ): RedirectAttempt | undefined {
       let scope = scopes.get(owner);
@@ -102,13 +106,13 @@ export function createRedirectStore() {
       }
       const active = scope.active;
       if (
-        relative?.routeKey !== active?.relative?.routeKey ||
-        relative?.entryId !== active?.relative?.entryId
+        visit?.routeKey !== active?.visit?.routeKey ||
+        visit?.entryId !== active?.visit?.entryId
       ) {
         scope.active = undefined;
       }
 
-      const outcome = relative && outcomesFor(relative)?.get(scope);
+      const outcome = visit && outcomesFor(visit)?.get(scope);
       const opening = scope.active?.opening ?? (outcome?.type === 'external' ? outcome : undefined);
       if (opening && opening.href === externalHref && opening.status !== 'failed') {
         return undefined;
@@ -124,40 +128,37 @@ export function createRedirectStore() {
       if (
         outcome?.type === 'internal' &&
         outcome.options === scope.options &&
-        outcome.href === relative?.href
+        outcome.href === visit?.href
       ) {
         return undefined;
       }
 
-      if (
-        scope.active?.relative?.href !== relative?.href ||
-        (opening && opening.href !== externalHref)
-      ) {
+      if (scope.active?.visit?.href !== visit?.href || (opening && opening.href !== externalHref)) {
         scope.active = undefined;
       }
       if (!scope.active) {
-        scope.active = createAttempt(scope, relative);
+        scope.active = createAttempt(scope, visit);
       }
       const { intent } = scope.active;
       return intent.isPendingOrComplete() ? undefined : intent;
     },
   };
 
-  function createAttempt(scope: Scope, relative: RelativeDestination | undefined): Attempt {
+  function createAttempt(scope: Scope, visit: RedirectVisit | undefined): Attempt {
     const { options } = scope;
     let completed = false;
     const startOpen = (href: string) => {
       const opening: Opening = { type: 'external', href, status: 'pending' };
       attempt.opening = opening;
-      if (relative?.entryId !== undefined) {
-        outcomesFor(relative, true)?.set(scope, opening);
+      if (visit) {
+        outcomesFor(visit, true)?.set(scope, opening);
       }
       return (succeeded: boolean) => {
         opening.status = succeeded ? 'open' : 'failed';
       };
     };
     const attempt: Attempt = {
-      relative,
+      visit,
       intent: {
         isPendingOrComplete: () =>
           completed || (attempt.opening !== undefined && attempt.opening.status !== 'failed'),
@@ -166,9 +167,9 @@ export function createRedirectStore() {
             return;
           }
           completed = true;
-          if (state && relative) {
+          if (state && visit) {
             // A layout may stay focused on the resulting route after its redirect commits.
-            const destination = resolveRelativeDestination(scope.href, options, state, entryId);
+            const destination = getRedirectVisit(scope.href, options, state, entryId);
             outcomesFor(destination, true)?.set(scope, {
               type: 'internal',
               href: destination.href,
@@ -196,14 +197,16 @@ export function createRedirectStore() {
   }
 }
 
-export function resolveRelativeDestination(
+export function getRedirectVisit(
   href: string,
   options: RedirectOptions,
   state: NavigationState,
   entryId: string | undefined
-): RelativeDestination {
+): RedirectVisit {
   return {
-    href: resolveHrefStringWithSegments(href, getRouteInfoFromState(state), options),
+    href: href.startsWith('.')
+      ? resolveHrefStringWithSegments(href, getRouteInfoFromState(state), options)
+      : href,
     routeKey: findFocusedRoute(state)?.key,
     entryId,
   };

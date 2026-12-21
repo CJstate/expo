@@ -130,6 +130,7 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
     }
   }, [report]);
   useNavigationTreeReportEvents(report, consumeReportEvents, browserHistory);
+  // Reports can record outcomes for earlier visits. Prune after the report is handled.
   useClientLayoutEffect(() => {
     redirectStore.retainVisits(state, history);
   }, [redirectStore, report, state, history]);

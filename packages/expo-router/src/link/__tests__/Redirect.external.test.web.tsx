@@ -60,6 +60,11 @@ it('retries a failed external alias and ignores anchor changes after replacement
   expect(replace.mock.calls).toEqual([['https://other.example/help']]);
 
   await act(() => router.setParams({ retry: '1' }));
+  expect(replace.mock.calls).toEqual([
+    ['https://other.example/help'],
+    ['https://other.example/help'],
+  ]);
+  expect(logError).toHaveBeenCalledTimes(1);
   await act(() => router.setParams({ anchor: '1' }));
 
   expect(replace.mock.calls).toEqual([

@@ -110,6 +110,43 @@ it('replaces the initial entry once for a directory-relative Redirect in Strict 
   expect(destinations.filter((href) => href === '/gate/next')).toEqual(['/gate/next']);
 });
 
+it('redirects a later push to the same absolute href and preserves both browser entries', async () => {
+  window.history.replaceState(null, '', '/private');
+  const replaceState = jest.spyOn(window.history, 'replaceState');
+  const context = getMockContext({
+    _layout: function Layout() {
+      const pathname = usePathname();
+      return (
+        <>
+          <Stack screenOptions={{ headerShown: false }} />
+          <div>{pathname}</div>
+          <Redirect href="/login" />
+        </>
+      );
+    },
+    private: () => null,
+    login: () => null,
+  });
+  render(<ExpoRoot context={context} location="/private" />);
+
+  expect(await screen.findByText('/login')).toBeVisible();
+  await act(() => router.setParams({ from: 'initial' }));
+  expect(window.location.search).toBe('?from=initial');
+  await act(() => router.push('/private'));
+  expect(window.location.pathname + window.location.search).toBe('/login');
+
+  replaceState.mockClear();
+  await act(() => window.history.back());
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe('/login?from=initial');
+  });
+  await act(() => window.history.forward());
+  await waitFor(() => {
+    expect(window.location.pathname + window.location.search).toBe('/login');
+  });
+  expect(replaceState).not.toHaveBeenCalled();
+});
+
 it('preserves settled destinations when browser history restores a mounted layout', async () => {
   window.history.replaceState(null, '', '/a/entry');
   const context = getMockContext({

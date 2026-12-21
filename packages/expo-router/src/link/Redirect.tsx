@@ -3,7 +3,7 @@
 import { use, useInsertionEffect, useState } from 'react';
 
 import { resolveRedirects } from '../getRoutesRedirects';
-import { RedirectStoreContext, resolveRelativeDestination } from '../global-state/redirectStore';
+import { getRedirectVisit, RedirectStoreContext } from '../global-state/redirectStore';
 import { RouterConfigContext } from '../global-state/routerConfigContext';
 import type { StoreRedirects } from '../global-state/types';
 import { useRouterActions } from '../global-state/useRouterActions';
@@ -81,8 +81,8 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
   const navigation = useNavigation();
   const isPreview = useIsPreview();
   const redirects = use(RouterConfigContext)?.redirects;
-  const pathname = typeof href === 'string' ? href : href.pathname;
-  const rootState = pathname?.startsWith('.') ? use(RootNavigationStateContext) : undefined;
+  const pathname = typeof href === 'string' ? href : (href.pathname ?? '');
+  const rootState = shouldLinkExternally(pathname) ? undefined : use(RootNavigationStateContext);
   const historyEntryId = rootState && use(BrowserHistoryEntryIdContext);
   const store = use(RedirectStoreContext);
   const [owner] = useState(() => ({}));
@@ -106,18 +106,17 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
         relativeToDirectory: !isExternal && relativeToDirectory,
         withAnchor: !isExternal && withAnchor,
       };
-      // The router handles these two paths as back actions.
-      const isRelative = path.startsWith('.') && path !== '..' && path !== '../';
-      const relative =
-        isRelative && rootState
-          ? resolveRelativeDestination(path, options, rootState, historyEntryId)
+      // Back actions and direct external URLs are scoped to component focus.
+      const visit =
+        rootState && path !== '..' && path !== '../'
+          ? getRedirectVisit(path, options, rootState, historyEntryId)
           : undefined;
       const attempt = store.getAttempt(
         owner,
         path,
         options,
-        relative,
-        getExternalHref(relative?.href ?? path, redirects)
+        visit,
+        getExternalHref(visit?.href ?? path, redirects)
       );
       if (attempt) {
         linkTo(path, { event: 'REPLACE', ...options }, attempt);

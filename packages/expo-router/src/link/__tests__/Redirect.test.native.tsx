@@ -303,6 +303,41 @@ it('resolves the same relative href after a focused route parameter changes', as
   expect(openURL.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/b']]);
 });
 
+it('redirects to the same absolute href after a push inside a mounted layout', async () => {
+  const onMount = jest.fn();
+  await renderRouter(
+    {
+      _layout: function Layout() {
+        const pathname = usePathname();
+        useEffect(() => {
+          onMount();
+        }, []);
+        return (
+          <>
+            <Stack />
+            <Text>{pathname}</Text>
+            <Redirect href="/login" />
+          </>
+        );
+      },
+      private: () => null,
+      login: () => null,
+    },
+    { initialUrl: '/private' }
+  );
+
+  expect(screen.getByText('/login')).toBeVisible();
+  await act(() => router.setParams({ from: 'initial' }));
+  expect(screen).toHavePathnameWithParams('/login?from=initial');
+  await act(() => router.push('/private'));
+  expect(screen.getByText('/login')).toBeVisible();
+  expect(screen).toHavePathnameWithParams('/login');
+
+  await act(() => router.back());
+  expect(screen).toHavePathnameWithParams('/login?from=initial');
+  expect(onMount).toHaveBeenCalledTimes(1);
+});
+
 it('resolves the same relative href after a push inside a mounted layout', async () => {
   jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
     name: 'Test',
@@ -429,6 +464,57 @@ it('completes a directory-relative layout redirect when removal prevention repea
   await act(() => router.push('/gate/next'));
   expect(screen).toHavePathname('/gate/next/next');
 });
+
+it.each<['pending' | 'completed']>([['pending'], ['completed']])(
+  'keeps a %s external relative alias outcome when Back restores its source',
+  async (status) => {
+    const url = 'https://example.com/help';
+    const pending = Promise.withResolvers<true>();
+    const opening = { pending: pending.promise, completed: Promise.resolve(true) };
+    const openURL = jest
+      .spyOn(ExpoLinking, 'openURL')
+      .mockReturnValueOnce(opening[status])
+      .mockResolvedValue(true);
+    jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+      name: 'Test',
+      slug: 'test',
+      extra: { router: { redirects: [{ source: '/a/help', destination: url }] } },
+    });
+
+    await renderRouter(
+      {
+        _layout: () => (
+          <>
+            <Stack />
+            <Redirect href="./help" />
+          </>
+        ),
+        'home/entry': () => null,
+        'home/help': () => null,
+        'a/entry': () => null,
+        'b/entry': () => null,
+        'b/help': () => null,
+      },
+      { initialUrl: '/home/entry' }
+    );
+
+    await act(() => router.push('/a/entry'));
+    expect(screen).toHavePathname('/a/entry');
+    expect(openURL.mock.calls).toEqual([[url]]);
+    await act(() => router.push('/b/entry'));
+    expect(screen).toHavePathname('/b/help');
+    await act(() => router.back());
+    expect(screen).toHavePathname('/a/entry');
+    expect(openURL.mock.calls).toEqual([[url]]);
+    await act(() => pending.resolve(true));
+
+    await act(() => router.back());
+    expect(screen).toHavePathname('/home/help');
+    await act(() => router.push('/a/entry'));
+    expect(screen).toHavePathname('/a/entry');
+    expect(openURL.mock.calls).toEqual([[url], [url]]);
+  }
+);
 
 it('opens an external relative alias again after popping and pushing its source', async () => {
   const url = 'https://example.com/help';
