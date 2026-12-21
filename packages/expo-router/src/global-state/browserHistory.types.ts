@@ -37,7 +37,9 @@ export type BrowserHistoryEvent =
   | { type: 'browser-history'; op: 'push' | 'replace'; entryId: string; path: string }
   | { type: 'browser-history'; op: 'go'; delta: number };
 
-export type BrowserHistoryCommand = BrowserHistoryEvent | { op: 'replace-location'; href: string };
+export type BrowserHistoryCommand =
+  | BrowserHistoryEvent
+  | { op: 'replace-location'; href: string; onResult?: (succeeded: boolean) => void };
 
 /** Intents the restore step can reduce; a browser change never nests another browser change. */
 export type ReducibleIntent = Exclude<RoutingIntent, { type: 'BROWSER_HISTORY_CHANGED' }>;

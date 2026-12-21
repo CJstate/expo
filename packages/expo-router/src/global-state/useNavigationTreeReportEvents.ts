@@ -133,8 +133,11 @@ export function useNavigationTreeReportEvents(
                 break;
               }
               if (event.replace) {
-                browserHistory.apply({ op: 'replace-location', href: event.href });
-                event.redirect?.complete();
+                browserHistory.apply({
+                  op: 'replace-location',
+                  href: event.href,
+                  onResult: event.redirect?.startOpen(),
+                });
               } else {
                 const opening = Linking.openURL(event.href);
                 event.redirect?.trackOpen(opening);

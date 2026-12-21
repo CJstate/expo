@@ -105,10 +105,12 @@ export function createBrowserHistoryAdapter(): BrowserHistoryAdapter {
           return undefined;
         case 'go':
           return go(command.delta);
-        case 'replace-location':
+        case 'replace-location': {
+          let succeeded = false;
           try {
             const source = window.location.href.split('#', 1)[0];
             window.location.replace(command.href);
+            succeeded = true;
             const destination = new URL(command.href, document.baseURI);
             if (
               replacement &&
@@ -120,7 +122,9 @@ export function createBrowserHistoryAdapter(): BrowserHistoryAdapter {
           } catch (error) {
             console.error(error);
           }
+          command.onResult?.(succeeded);
           return undefined;
+        }
       }
     });
   };

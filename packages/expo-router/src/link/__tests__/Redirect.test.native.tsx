@@ -405,6 +405,49 @@ it('opens an external href once per focus in Strict Mode when the screen can hid
   expect(openURL.mock.calls).toEqual([['https://example.com/help'], ['https://example.com/help']]);
 });
 
+it('replaces once when a directory-relative Redirect rerenders during a suspended transition', async () => {
+  const destination = Promise.withResolvers<void>();
+  await renderRouter(
+    {
+      _layout: function Layout() {
+        // Suspend the layout so the transition keeps the gate visible.
+        if (usePathname() === '/gate/next') {
+          use(destination.promise);
+        }
+        return <Stack />;
+      },
+      gate: function Gate() {
+        const [count, setCount] = useState(0);
+        return (
+          <>
+            <Button title="Next" accessibilityLabel="Next" onPress={() => setCount(count + 1)} />
+            <Text>Count: {count}</Text>
+            {count > 0 && <Redirect href="./next" relativeToDirectory />}
+          </>
+        );
+      },
+      'gate/next': () => <Text>Destination</Text>,
+      'gate/next/next': () => <Text>Wrong destination</Text>,
+    },
+    { initialUrl: '/gate' }
+  );
+
+  await act(() => router.setTransitionMode('always'));
+  try {
+    await fireEvent.press(screen.getByRole('button', { name: 'Next' }));
+    expect(screen.getByText('Count: 1')).toBeVisible();
+    expect(screen).toHavePathname('/gate');
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Next' }));
+    await act(() => destination.resolve());
+
+    expect(screen).toHavePathname('/gate/next');
+    expect(screen.getByText('Destination')).toBeVisible();
+  } finally {
+    await act(() => router.setTransitionMode('preload-only'));
+  }
+});
+
 it('retries a redirect when an ancestor guard opens while the source stays focused', async () => {
   const SignInContext = createContext(() => {});
 

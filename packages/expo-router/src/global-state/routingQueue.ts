@@ -45,6 +45,7 @@ export type QueuedRoutingIntent = RoutingIntent & { actionId: number };
 export type RedirectAttempt = {
   isPendingOrComplete: () => boolean;
   complete: () => void;
+  startOpen: () => (succeeded: boolean) => void;
   trackOpen: (opening: Promise<true>) => void;
 };
 

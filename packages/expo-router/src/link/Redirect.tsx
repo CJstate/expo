@@ -101,6 +101,12 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
         attempt.current.withAnchor !== withAnchor
       ) {
         let status: 'pending' | 'complete' | undefined;
+        const startOpen = () => {
+          status = 'pending';
+          return (succeeded: boolean) => {
+            status = succeeded ? 'complete' : undefined;
+          };
+        };
         attempt.current = {
           href: path,
           relativeToDirectory,
@@ -109,14 +115,13 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
           complete: () => {
             status = 'complete';
           },
+          startOpen,
           trackOpen: (opening) => {
-            status = 'pending';
+            const finishOpen = startOpen();
             void opening.then(
-              () => {
-                status = 'complete';
-              },
+              () => finishOpen(true),
               (error: unknown) => {
-                status = undefined;
+                finishOpen(false);
                 console.error(
                   'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
                   error
