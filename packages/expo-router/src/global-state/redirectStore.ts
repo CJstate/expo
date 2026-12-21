@@ -166,6 +166,8 @@ export function createRedirectStore() {
       attempt.opening = opening;
       if (outcomes) {
         outcomes.external = opening;
+        // A reused route can switch from an internal redirect to an external alias.
+        delete outcomes.internal;
       }
       // The queue may have moved to another visit before resolving this href.
       if (scope.active === attempt && !isSameVisit(visit, resolvedVisit)) {

@@ -101,20 +101,21 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
 
     try {
       const path = resolveHref(href);
-      const isReplace = !shouldLinkExternally(path) && path !== '..' && path !== '../';
+      const operationHref = path === '../' ? '..' : path;
+      const isReplace = !shouldLinkExternally(path) && operationHref !== '..';
       const options = {
         relativeToDirectory: path.startsWith('.') && isReplace && relativeToDirectory,
         withAnchor: isReplace && withAnchor,
       };
       const visit = rootState
-        ? getRedirectVisit(path, options, rootState, historyEntryId)
+        ? getRedirectVisit(operationHref, options, rootState, historyEntryId)
         : undefined;
       const attempt = store.getAttempt(
         owner,
-        path,
+        operationHref,
         options,
         visit,
-        getExternalHref(visit?.href ?? path, redirects)
+        getExternalHref(visit?.href ?? operationHref, redirects)
       );
       if (attempt) {
         linkTo(path, { event: 'REPLACE', ...options }, attempt);
@@ -130,7 +131,7 @@ function getExternalHref(href: string, redirects: StoreRedirects[] | undefined) 
   if (shouldLinkExternally(href)) {
     return href.startsWith('//') && process.env.EXPO_OS !== 'web' ? `https:${href}` : href;
   }
-  if (href === '..' || href === '../') {
+  if (href === '..') {
     return undefined;
   }
   try {

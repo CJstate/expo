@@ -366,6 +366,43 @@ it('reopens an external alias after an internal redirect reuses its tab', async 
   expect(openURL.mock.calls).toEqual([[url], [url], [url]]);
 });
 
+it('redirects internally again after opening an external alias in the same tab', async () => {
+  const url = 'https://example.com/next';
+  const openURL = jest.spyOn(ExpoLinking, 'openURL').mockResolvedValue(true);
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: { router: { redirects: [{ source: '/docs/b/next', destination: url }] } },
+  });
+
+  await renderRouter(
+    {
+      _layout: function Layout() {
+        const pathname = usePathname();
+        return (
+          <>
+            <Tabs>
+              <Tabs.Screen name="docs/[...parts]" />
+            </Tabs>
+            {!pathname.endsWith('/next/next') && <Redirect href="./next" relativeToDirectory />}
+          </>
+        );
+      },
+      'docs/[...parts]': () => null,
+    },
+    { initialUrl: '/docs/a' }
+  );
+
+  expect(screen).toHavePathname('/docs/a/next');
+  expect(openURL).not.toHaveBeenCalled();
+  await act(() => router.navigate('/docs/b'));
+  expect(screen).toHavePathname('/docs/b');
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await act(() => router.navigate('/docs/a/next'));
+  expect(screen).toHavePathname('/docs/a/next/next');
+  expect(openURL.mock.calls).toEqual([[url]]);
+});
+
 it('redirects to the same absolute href after a push inside a mounted layout', async () => {
   const onMount = jest.fn();
   await renderRouter(
@@ -1114,6 +1151,40 @@ it('ignores an anchor change after a back Redirect', async () => {
   expect(screen).toHavePathname('/middle');
   await fireEvent.press(screen.getByRole('button', { name: 'Use anchor' }));
   expect(screen).toHavePathname('/middle');
+});
+
+it.each([
+  ['..', '../'],
+  ['../', '..'],
+])('does not pop again when a back Redirect changes from %s to %s', async (firstHref, nextHref) => {
+  await renderRouter({
+    _layout: function Layout() {
+      const [href, setHref] = useState<Href>();
+      return (
+        <>
+          <Stack />
+          <Button title="Go back" accessibilityLabel="Go back" onPress={() => setHref(firstHref)} />
+          <Button
+            title="Change href"
+            accessibilityLabel="Change href"
+            onPress={() => setHref(nextHref)}
+          />
+          {href && <Redirect href={href} />}
+        </>
+      );
+    },
+    index: () => null,
+    middle: () => null,
+    editor: () => null,
+  });
+
+  await act(() => router.push('/middle'));
+  await act(() => router.push('/editor'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+  expect(screen).toHavePathname('/middle');
+  await fireEvent.press(screen.getByRole('button', { name: 'Change href' }));
+  expect(screen).toHavePathname('/middle');
+  expect(router.canGoBack()).toBe(true);
 });
 
 it('retries a redirect when an ancestor guard opens while the source stays focused', async () => {
