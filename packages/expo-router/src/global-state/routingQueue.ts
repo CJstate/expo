@@ -43,11 +43,9 @@ export type RoutingIntent = (
 export type QueuedRoutingIntent = RoutingIntent & { actionId: number };
 
 export type RedirectAttempt = {
-  href: string;
-  relativeToDirectory?: boolean;
-  withAnchor?: boolean;
-  isComplete: () => boolean;
+  isPendingOrComplete: () => boolean;
   complete: () => void;
+  trackOpen: (opening: Promise<true>) => void;
 };
 
 let lastActionId = 0;

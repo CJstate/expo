@@ -192,8 +192,8 @@ function linkToImpl(
       return;
     }
 
-    Linking.openURL(href);
-    redirect?.complete();
+    const opening = Linking.openURL(href);
+    redirect?.trackOpen(opening);
     return;
   }
 

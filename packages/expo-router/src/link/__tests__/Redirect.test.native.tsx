@@ -1,4 +1,6 @@
 import { act, fireEvent, screen } from '@testing-library/react-native';
+import Constants from 'expo-constants';
+import * as ExpoLinking from 'expo-linking';
 import { createContext, StrictMode, use, useState } from 'react';
 import { Button, Linking, Text } from 'react-native';
 
@@ -15,6 +17,20 @@ import {
 } from '../../index';
 import { Tabs } from '../../layouts/Tabs';
 import { renderRouter } from '../../testing-library';
+
+jest.mock('expo-constants', () => {
+  const actual: typeof import('expo-constants') = jest.requireActual('expo-constants');
+  return {
+    ...actual,
+    __esModule: true,
+    default: Object.create(actual.default, {
+      expoConfig: {
+        configurable: true,
+        get: () => actual.default.expoConfig,
+      },
+    }),
+  };
+});
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -481,6 +497,144 @@ it('opens an external href once when the focused route rerenders after a button 
 
   expect(screen.getByText('Count: 1')).toBeVisible();
   expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+});
+
+it('does not reopen an external href when relativeToDirectory changes from omitted to false', async () => {
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+  await renderRouter({
+    index: function Home() {
+      const [relativeToDirectory, setRelativeToDirectory] = useState<boolean>();
+      return (
+        <>
+          <Button
+            title="Use document default"
+            accessibilityLabel="Use document default"
+            onPress={() => setRelativeToDirectory(false)}
+          />
+          <Redirect href="https://example.com/help" relativeToDirectory={relativeToDirectory} />
+        </>
+      );
+    },
+  });
+
+  expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Use document default' }));
+  expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+});
+
+it('does not reopen an external href when withAnchor changes from omitted to false', async () => {
+  const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
+
+  await renderRouter({
+    index: function Home() {
+      const [withAnchor, setWithAnchor] = useState<boolean>();
+      return (
+        <>
+          <Button
+            title="Use anchor default"
+            accessibilityLabel="Use anchor default"
+            onPress={() => setWithAnchor(false)}
+          />
+          <Redirect href="https://example.com/help" withAnchor={withAnchor} />
+        </>
+      );
+    },
+  });
+
+  expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+  await fireEvent.press(screen.getByRole('button', { name: 'Use anchor default' }));
+  expect(openURL.mock.calls).toEqual([['https://example.com/help']]);
+});
+
+it('retries a rejected external open on a later render and deduplicates pending and successful opens', async () => {
+  const { promise, reject } = Promise.withResolvers<true>();
+  const openURL = jest.spyOn(ExpoLinking, 'openURL').mockReturnValueOnce(promise);
+  openURL.mockResolvedValue(true);
+  const logError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  await renderRouter(
+    {
+      index: function Home() {
+        const [count, setCount] = useState(0);
+        return (
+          <>
+            <Button
+              title="Increment"
+              accessibilityLabel="Increment"
+              onPress={() => setCount(count + 1)}
+            />
+            <Redirect href="https://example.com/help" />
+          </>
+        );
+      },
+    },
+    { wrapper: StrictMode }
+  );
+
+  const increment = screen.getByRole('button', { name: 'Increment' });
+  const url = 'https://example.com/help';
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await fireEvent.press(increment);
+  expect(openURL.mock.calls).toEqual([[url]]);
+
+  const error = new Error('No app can open this URL');
+  await act(async () => {
+    reject(error);
+    // Let the pre-fix implementation reach the retry assertion without an unhandled rejection.
+    await promise.catch(() => {});
+  });
+  expect(openURL.mock.calls).toEqual([[url]]);
+
+  await fireEvent.press(increment);
+  expect(openURL.mock.calls).toEqual([[url], [url]]);
+  expect(logError).toHaveBeenCalledWith(
+    'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+    error
+  );
+
+  await fireEvent.press(increment);
+  expect(openURL.mock.calls).toEqual([[url], [url]]);
+});
+
+it('retries a rejected external open resolved from a configured redirect', async () => {
+  const { promise, reject } = Promise.withResolvers<true>();
+  const url = 'https://example.com/help';
+  jest.spyOn(Constants, 'expoConfig', 'get').mockReturnValue({
+    name: 'Test',
+    slug: 'test',
+    extra: { router: { redirects: [{ source: '/help', destination: url }] } },
+  });
+  const openURL = jest.spyOn(ExpoLinking, 'openURL').mockReturnValueOnce(promise);
+  openURL.mockResolvedValue(true);
+  jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  await renderRouter({
+    index: function Home() {
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <Button
+            title="Increment"
+            accessibilityLabel="Increment"
+            onPress={() => setCount(count + 1)}
+          />
+          <Redirect href="/help" />
+        </>
+      );
+    },
+  });
+
+  expect(openURL.mock.calls).toEqual([[url]]);
+  await act(async () => {
+    reject(new Error('No app can open this URL'));
+    // Let the pre-fix implementation reach the retry assertion without an unhandled rejection.
+    await promise.catch(() => {});
+  });
+  expect(openURL.mock.calls).toEqual([[url]]);
+
+  await fireEvent.press(screen.getByRole('button', { name: 'Increment' }));
+  expect(openURL.mock.calls).toEqual([[url], [url]]);
 });
 
 it('opens an external href and redirects when href changes while focused', async () => {

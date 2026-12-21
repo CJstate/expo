@@ -68,11 +68,15 @@ export type RedirectProps = {
  * }
  * ```
  */
-export function Redirect({ href, relativeToDirectory, withAnchor }: RedirectProps) {
+export function Redirect({ href, relativeToDirectory = false, withAnchor = false }: RedirectProps) {
   const { linkTo } = useRouterActions();
   const navigation = useNavigation();
   const isPreview = useIsPreview();
-  const attempt = useRef<RedirectAttempt | undefined>(undefined);
+  // Effect replay must reuse the attempt even before a queued navigation commits.
+  const attempt = useRef<
+    | (RedirectAttempt & { href: string; relativeToDirectory: boolean; withAnchor: boolean })
+    | undefined
+  >(undefined);
 
   // Activity can disconnect passive effects before blur is emitted.
   useInsertionEffect(
@@ -83,7 +87,7 @@ export function Redirect({ href, relativeToDirectory, withAnchor }: RedirectProp
     [navigation]
   );
 
-  // A later render can retry after a guard or removal prevention rejected the redirect.
+  // A later render can retry a blocked navigation or a failed external open.
   useFocusEffect(() => {
     if (isPreview) {
       return;
@@ -96,18 +100,33 @@ export function Redirect({ href, relativeToDirectory, withAnchor }: RedirectProp
         attempt.current.relativeToDirectory !== relativeToDirectory ||
         attempt.current.withAnchor !== withAnchor
       ) {
-        let completed = false;
+        let status: 'pending' | 'complete' | undefined;
         attempt.current = {
           href: path,
           relativeToDirectory,
           withAnchor,
-          isComplete: () => completed,
+          isPendingOrComplete: () => status !== undefined,
           complete: () => {
-            completed = true;
+            status = 'complete';
+          },
+          trackOpen: (opening) => {
+            status = 'pending';
+            void opening.then(
+              () => {
+                status = 'complete';
+              },
+              (error: unknown) => {
+                status = undefined;
+                console.error(
+                  'Expo Router could not open the Redirect URL. Check that an installed app can open it and accept any system prompt.',
+                  error
+                );
+              }
+            );
           },
         };
       }
-      if (!attempt.current.isComplete()) {
+      if (!attempt.current.isPendingOrComplete()) {
         linkTo(path, { event: 'REPLACE', relativeToDirectory, withAnchor }, attempt.current);
       }
     } catch (error) {

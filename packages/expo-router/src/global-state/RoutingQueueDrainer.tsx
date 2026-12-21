@@ -51,7 +51,7 @@ export function RoutingQueueDrainer({ processIntent }: Props) {
       for (const intent of intents) {
         const { redirect } = intent;
         if (redirect) {
-          if (redirect.isComplete() || redirects.has(redirect)) {
+          if (redirect.isPendingOrComplete() || redirects.has(redirect)) {
             continue;
           }
           redirects.add(redirect);
