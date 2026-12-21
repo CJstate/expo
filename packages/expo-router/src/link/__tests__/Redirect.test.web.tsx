@@ -34,7 +34,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-it('replaces the browser entry once for identical sibling layout Redirects', async () => {
+it('replaces the browser entry once for identical sibling Redirects targeting a nested stack', async () => {
   const StopRedirecting = createContext(() => {});
   const mountLogin = jest.fn();
   const replaceState = jest.spyOn(window.history, 'replaceState');
@@ -44,14 +44,15 @@ it('replaces the browser entry once for identical sibling layout Redirects', asy
       const stopRedirecting = useCallback(() => setRedirecting(false), []);
       return (
         <StopRedirecting value={stopRedirecting}>
-          {redirecting && <Redirect href="/login" />}
-          {redirecting && <Redirect href="/login" />}
+          {redirecting && <Redirect href="/auth/login" />}
+          {redirecting && <Redirect href="/auth/login" />}
           <Stack screenOptions={{ headerShown: false }} />
         </StopRedirecting>
       );
     },
     index: () => <div>Home</div>,
-    login: function Login() {
+    'auth/_layout': () => <Stack screenOptions={{ headerShown: false }} />,
+    'auth/login': function Login() {
       const stopRedirecting = use(StopRedirecting);
       useEffect(() => {
         mountLogin();
@@ -68,9 +69,31 @@ it('replaces the browser entry once for identical sibling layout Redirects', asy
     render(<ExpoRoot context={context} location="/" />);
   });
 
-  expect(window.location.pathname).toBe('/login');
+  expect(window.location.pathname).toBe('/auth/login');
   expect(mountLogin).toHaveBeenCalledTimes(1);
-  expect(replaceState.mock.calls.filter(([, , href]) => href === '/login')).toHaveLength(1);
+  expect(replaceState.mock.calls.filter(([, , href]) => href === '/auth/login')).toHaveLength(1);
+});
+
+it('resolves identical sibling directory-relative Redirects once', async () => {
+  const historyLength = window.history.length;
+  const context = getMockContext({
+    _layout: () => (
+      <>
+        <Redirect href="./next" relativeToDirectory />
+        <Redirect href="./next" relativeToDirectory />
+        <Stack screenOptions={{ headerShown: false }} />
+      </>
+    ),
+    gate: () => <div>Gate</div>,
+    'gate/next': () => <div>Next</div>,
+    'gate/next/next': () => <div>Too far</div>,
+  });
+  await act(async () => {
+    render(<ExpoRoot context={context} location="/gate" />);
+  });
+
+  expect(window.location.pathname).toBe('/gate/next');
+  expect(window.history.length).toBe(historyLength);
 });
 
 it('replaces the redirect source in browser history', async () => {

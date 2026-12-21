@@ -60,7 +60,7 @@ it('replaces the first screen as soon as it renders', async () => {
   expect(router.canGoBack()).toBe(false);
 });
 
-it('replaces the focused screen once for identical sibling layout Redirects', async () => {
+it('replaces the focused screen once for identical sibling Redirects targeting a nested stack', async () => {
   const StopRedirecting = createContext(() => {});
   const mountLogin = jest.fn();
 
@@ -70,14 +70,15 @@ it('replaces the focused screen once for identical sibling layout Redirects', as
       const stopRedirecting = useCallback(() => setRedirecting(false), []);
       return (
         <StopRedirecting value={stopRedirecting}>
-          {redirecting && <Redirect href="/login" />}
-          {redirecting && <Redirect href="/login" />}
+          {redirecting && <Redirect href="/auth/login" />}
+          {redirecting && <Redirect href="/auth/login" />}
           <Stack />
         </StopRedirecting>
       );
     },
     index: () => <Text>Home</Text>,
-    login: function Login() {
+    'auth/_layout': () => <Stack />,
+    'auth/login': function Login() {
       const stopRedirecting = use(StopRedirecting);
       useEffect(() => {
         mountLogin();
@@ -90,8 +91,28 @@ it('replaces the focused screen once for identical sibling layout Redirects', as
     },
   });
 
-  expect(screen).toHavePathname('/login');
+  expect(screen).toHavePathname('/auth/login');
   expect(mountLogin).toHaveBeenCalledTimes(1);
+});
+
+it('resolves identical sibling directory-relative Redirects once', async () => {
+  await renderRouter(
+    {
+      _layout: () => (
+        <>
+          <Redirect href="./next" relativeToDirectory />
+          <Redirect href="./next" relativeToDirectory />
+          <Stack />
+        </>
+      ),
+      gate: () => <Text>Gate</Text>,
+      'gate/next': () => <Text>Next</Text>,
+      'gate/next/next': () => <Text>Too far</Text>,
+    },
+    { initialUrl: '/gate' }
+  );
+
+  expect(screen).toHavePathname('/gate/next');
 });
 
 it('replaces a focused screen when it begins rendering Redirect', async () => {

@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 
-import isEqual from '../../vendor/react-fast-compare';
 import type { RouteNode } from '../Route';
 import type { ExpoLinkingOptions } from '../getLinkingConfig';
 import { collectMissingLayouts, loadLayouts } from '../layoutAnchor';
@@ -373,6 +372,40 @@ function reduceTree(
 
   switch (operation.type) {
     case 'NAVIGATE_TO_HREF': {
+      const { redirect } = operation;
+      const replacement = redirect?.replacement;
+      const events = result.report?.events;
+      if (redirect && replacement && events) {
+        const index = events.findLastIndex((event) => event.type !== 'browser-history');
+        const previous = events[index];
+        const earlier = previous?.type === 'action-dispatched' && previous.redirect?.replacement;
+        if (
+          earlier &&
+          previous?.type === 'action-dispatched' &&
+          earlier.source === replacement.source &&
+          earlier.entryId === replacement.entryId &&
+          earlier.href === replacement.href &&
+          earlier.relativeToDirectory === replacement.relativeToDirectory &&
+          earlier.withAnchor === replacement.withAnchor &&
+          previous.state === state &&
+          previous.browserHistoryEntryId === result.history?.entries[result.history.index]?.id
+        ) {
+          // Resolve sibling requests once so both owners settle on the destination from their shared source.
+          return {
+            ...result,
+            report: {
+              events: [
+                ...events.slice(0, index),
+                {
+                  ...previous,
+                  coalescedRedirects: [...(previous.coalescedRedirects ?? []), redirect],
+                },
+                ...events.slice(index + 1),
+              ],
+            },
+          };
+        }
+      }
       const { href, options } = operation.payload;
       // Only web tracks browser history.
       const replaceExternal = options.event === 'REPLACE' && result.history !== undefined;
@@ -472,41 +505,6 @@ function reduceTree(
     }
     case 'ACTION': {
       const { action } = operation.payload;
-      const { redirect } = operation;
-      const replacement = redirect?.replacement;
-      const events = result.report?.events;
-      if (redirect && replacement && events) {
-        const index = events.findLastIndex((event) => event.type !== 'browser-history');
-        const previous = events[index];
-        const earlier = previous?.type === 'action-dispatched' && previous.redirect?.replacement;
-        if (
-          earlier &&
-          previous?.type === 'action-dispatched' &&
-          earlier.source === replacement.source &&
-          earlier.entryId === replacement.entryId &&
-          earlier.href === replacement.href &&
-          earlier.relativeToDirectory === replacement.relativeToDirectory &&
-          earlier.withAnchor === replacement.withAnchor &&
-          previous.state === state &&
-          previous.browserHistoryEntryId === result.history?.entries[result.history.index]?.id &&
-          isEqual(previous.action, action)
-        ) {
-          // Both owners observed the same source. Settle them on the same destination.
-          return {
-            ...result,
-            report: {
-              events: [
-                ...events.slice(0, index),
-                {
-                  ...previous,
-                  coalescedRedirects: [...(previous.coalescedRedirects ?? []), redirect],
-                },
-                ...events.slice(index + 1),
-              ],
-            },
-          };
-        }
-      }
       const tree = indexNavigationTree(state);
       const origin = resolveOrigin(
         tree.rootNode,
