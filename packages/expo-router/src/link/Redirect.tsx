@@ -115,7 +115,8 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
         operationHref,
         options,
         visit,
-        getExternalHref(visit?.href ?? operationHref, redirects)
+        getExternalHref(visit?.href ?? operationHref, redirects),
+        rootState
       );
       if (attempt) {
         linkTo(path, { event: 'REPLACE', ...options }, attempt);

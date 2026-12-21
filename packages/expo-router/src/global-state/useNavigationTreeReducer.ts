@@ -2,6 +2,7 @@
 
 import * as React from 'react';
 
+import isEqual from '../../vendor/react-fast-compare';
 import type { RouteNode } from '../Route';
 import type { ExpoLinkingOptions } from '../getLinkingConfig';
 import { collectMissingLayouts, loadLayouts } from '../layoutAnchor';
@@ -128,6 +129,7 @@ type NavigationTreeReportEventData =
       state: NavigationState;
       actionId: number;
       redirect?: RedirectAttempt;
+      coalescedRedirects?: readonly RedirectAttempt[];
       browserHistoryEntryId?: string;
       backSource?: RedirectVisitIdentity;
     }
@@ -332,7 +334,11 @@ function reduceOperation(
   const redirect = 'redirect' in operation ? operation.redirect : undefined;
   if (
     redirect &&
-    result.report?.events.some((event) => 'redirect' in event && event.redirect === redirect)
+    result.report?.events.some(
+      (event) =>
+        ('redirect' in event && event.redirect === redirect) ||
+        (event.type === 'action-dispatched' && event.coalescedRedirects?.includes(redirect))
+    )
   ) {
     return result;
   }
@@ -465,6 +471,42 @@ function reduceTree(
       );
     }
     case 'ACTION': {
+      const { action } = operation.payload;
+      const { redirect } = operation;
+      const replacement = redirect?.replacement;
+      const events = result.report?.events;
+      if (redirect && replacement && events) {
+        const index = events.findLastIndex((event) => event.type !== 'browser-history');
+        const previous = events[index];
+        const earlier = previous?.type === 'action-dispatched' && previous.redirect?.replacement;
+        if (
+          earlier &&
+          previous?.type === 'action-dispatched' &&
+          earlier.source === replacement.source &&
+          earlier.entryId === replacement.entryId &&
+          earlier.href === replacement.href &&
+          earlier.relativeToDirectory === replacement.relativeToDirectory &&
+          earlier.withAnchor === replacement.withAnchor &&
+          previous.state === state &&
+          previous.browserHistoryEntryId === result.history?.entries[result.history.index]?.id &&
+          isEqual(previous.action, action)
+        ) {
+          // Both owners observed the same source. Settle them on the same destination.
+          return {
+            ...result,
+            report: {
+              events: [
+                ...events.slice(0, index),
+                {
+                  ...previous,
+                  coalescedRedirects: [...(previous.coalescedRedirects ?? []), redirect],
+                },
+                ...events.slice(index + 1),
+              ],
+            },
+          };
+        }
+      }
       const tree = indexNavigationTree(state);
       const origin = resolveOrigin(
         tree.rootNode,
@@ -499,7 +541,6 @@ function reduceTree(
         ? []
         : removedRoutes.filter((routeKey) => config.routesWithRemovalPrevented.has(routeKey));
       const committedState = preventedRoutes.length > 0 ? state : deepFreeze(nextState);
-      const { action } = operation.payload;
       const preventedAction: RedirectAction =
         preventedRoutes.length > 0 && operation.redirect
           ? { ...action, [redirectAttempt]: operation.redirect }

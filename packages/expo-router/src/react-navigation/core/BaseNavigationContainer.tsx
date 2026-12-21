@@ -126,6 +126,9 @@ export function BaseNavigationContainer(props: InternalNavigationContainerProps)
     for (const event of report?.events ?? []) {
       if (event.type === 'action-dispatched') {
         event.redirect?.complete(event.state, event.browserHistoryEntryId, event.backSource);
+        for (const redirect of event.coalescedRedirects ?? []) {
+          redirect.complete(event.state, event.browserHistoryEntryId);
+        }
       }
     }
   }, [report]);

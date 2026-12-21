@@ -2,7 +2,7 @@
 
 import { toBeVisible } from '@testing-library/jest-dom/matchers';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { createContext, StrictMode, use, useState } from 'react';
+import { createContext, StrictMode, use, useCallback, useEffect, useState } from 'react';
 
 import { ExpoRoot } from '../../ExpoRoot';
 import { useLocalSearchParams, usePathname } from '../../hooks';
@@ -32,6 +32,45 @@ afterEach(() => {
   global.ResizeObserver = resizeObserver;
   jest.restoreAllMocks();
   window.history.replaceState(null, '', '/');
+});
+
+it('replaces the browser entry once for identical sibling layout Redirects', async () => {
+  const StopRedirecting = createContext(() => {});
+  const mountLogin = jest.fn();
+  const replaceState = jest.spyOn(window.history, 'replaceState');
+  const context = getMockContext({
+    _layout: function Layout() {
+      const [redirecting, setRedirecting] = useState(true);
+      const stopRedirecting = useCallback(() => setRedirecting(false), []);
+      return (
+        <StopRedirecting value={stopRedirecting}>
+          {redirecting && <Redirect href="/login" />}
+          {redirecting && <Redirect href="/login" />}
+          <Stack screenOptions={{ headerShown: false }} />
+        </StopRedirecting>
+      );
+    },
+    index: () => <div>Home</div>,
+    login: function Login() {
+      const stopRedirecting = use(StopRedirecting);
+      useEffect(() => {
+        mountLogin();
+        // Stop the probe if the sibling Redirects keep replacing each other's screen.
+        if (mountLogin.mock.calls.length === 6) {
+          stopRedirecting();
+        }
+      }, [stopRedirecting]);
+      return <div>Login</div>;
+    },
+  });
+
+  await act(async () => {
+    render(<ExpoRoot context={context} location="/" />);
+  });
+
+  expect(window.location.pathname).toBe('/login');
+  expect(mountLogin).toHaveBeenCalledTimes(1);
+  expect(replaceState.mock.calls.filter(([, , href]) => href === '/login')).toHaveLength(1);
 });
 
 it('replaces the redirect source in browser history', async () => {

@@ -44,6 +44,13 @@ export type RoutingIntent = (
 export type QueuedRoutingIntent = RoutingIntent & { actionId: number };
 
 export type RedirectAttempt = {
+  replacement?: {
+    source: object;
+    entryId: string | undefined;
+    href: string;
+    relativeToDirectory: boolean;
+    withAnchor: boolean;
+  };
   isPendingOrComplete: () => boolean;
   complete: (
     state?: NavigationState,

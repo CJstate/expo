@@ -44,6 +44,7 @@ export const RedirectStoreContext = createContext<ReturnType<typeof createRedire
 /** Owns redirect outcomes for one navigation root. Only effects and event handlers write to it. */
 export function createRedirectStore() {
   const scopes = new WeakMap<object, Scope>();
+  const sourceSnapshots = new WeakMap<NavigationState, object>();
   // Web can restore a route key from history, so its outcomes also belong to a browser entry.
   const visits = new Map<
     string,
@@ -108,7 +109,8 @@ export function createRedirectStore() {
       href: string,
       options: RedirectOptions,
       visit: RedirectVisit | undefined,
-      externalHref: string | undefined
+      externalHref: string | undefined,
+      sourceState?: NavigationState
     ): RedirectAttempt | undefined {
       let scope = scopes.get(owner);
       if (scope?.href !== href) {
@@ -139,6 +141,19 @@ export function createRedirectStore() {
       }
       if (!scope.active) {
         scope.active = createAttempt(scope, options, visit);
+        if (sourceState && visit && href !== '..' && externalHref === undefined) {
+          let source = sourceSnapshots.get(sourceState);
+          if (!source) {
+            source = {};
+            sourceSnapshots.set(sourceState, source);
+          }
+          scope.active.intent.replacement = {
+            source,
+            entryId: visit.entryId,
+            href,
+            ...options,
+          };
+        }
       }
       const { intent } = scope.active;
       return intent.isPendingOrComplete() ? undefined : intent;

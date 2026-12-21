@@ -60,6 +60,40 @@ it('replaces the first screen as soon as it renders', async () => {
   expect(router.canGoBack()).toBe(false);
 });
 
+it('replaces the focused screen once for identical sibling layout Redirects', async () => {
+  const StopRedirecting = createContext(() => {});
+  const mountLogin = jest.fn();
+
+  await renderRouter({
+    _layout: function Layout() {
+      const [redirecting, setRedirecting] = useState(true);
+      const stopRedirecting = useCallback(() => setRedirecting(false), []);
+      return (
+        <StopRedirecting value={stopRedirecting}>
+          {redirecting && <Redirect href="/login" />}
+          {redirecting && <Redirect href="/login" />}
+          <Stack />
+        </StopRedirecting>
+      );
+    },
+    index: () => <Text>Home</Text>,
+    login: function Login() {
+      const stopRedirecting = use(StopRedirecting);
+      useEffect(() => {
+        mountLogin();
+        // Stop the probe if the sibling Redirects keep replacing each other's screen.
+        if (mountLogin.mock.calls.length === 6) {
+          stopRedirecting();
+        }
+      }, [stopRedirecting]);
+      return <Text>Login</Text>;
+    },
+  });
+
+  expect(screen).toHavePathname('/login');
+  expect(mountLogin).toHaveBeenCalledTimes(1);
+});
+
 it('replaces a focused screen when it begins rendering Redirect', async () => {
   await renderRouter({
     _layout: () => <Stack />,
