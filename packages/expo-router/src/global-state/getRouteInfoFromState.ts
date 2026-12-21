@@ -72,8 +72,8 @@ export type StrictState = (FocusedRouteState | NavigationState | PartialState<Na
   }[];
 };
 
-export function getRouteInfoFromState(state?: StrictState): UrlObject {
-  return resolveRouteInfo(state, false);
+export function getRouteInfoFromState(state?: StrictState, encodeCatchAll = false): UrlObject {
+  return resolveRouteInfo(state, encodeCatchAll);
 }
 
 export function getNavigationHrefFromState(state: StrictState): string {

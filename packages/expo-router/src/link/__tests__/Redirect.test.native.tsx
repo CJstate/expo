@@ -864,7 +864,32 @@ it('does not replay a layout Redirect after it replaces the focused screen', asy
   expect(screen.getByText('Destination')).toBeVisible();
 });
 
-it('does not replay a Redirect after it replaces the params of the same tab', async () => {
+it('redirects again when navigating to a different path in the same tab', async () => {
+  await renderRouter(
+    {
+      _layout: () => (
+        <Tabs>
+          <Tabs.Screen name="docs/[id]" />
+        </Tabs>
+      ),
+      'docs/[id]': function Docs() {
+        return (
+          <>
+            <Text>{usePathname()}</Text>
+            <Redirect href="/docs/login" />
+          </>
+        );
+      },
+    },
+    { initialUrl: '/docs/private' }
+  );
+
+  expect(screen).toHavePathname('/docs/login');
+  await act(() => router.navigate('/docs/private'));
+  expect(screen).toHavePathname('/docs/login');
+});
+
+it('redirects new paths in the same catch-all tab without replaying on rerender', async () => {
   await renderRouter(
     {
       _layout: () => (
@@ -895,6 +920,118 @@ it('does not replay a Redirect after it replaces the params of the same tab', as
   await fireEvent.press(screen.getByRole('button', { name: 'Refresh' }));
   expect(screen.getByText('Refreshes: 1')).toBeVisible();
   expect(screen).toHavePathname('/docs/a/next');
+  await act(() => router.push('/docs/a'));
+  expect(screen).toHavePathname('/docs/a/next');
+});
+
+it('distinguishes an encoded slash from a catch-all segment separator', async () => {
+  await renderRouter(
+    {
+      _layout: () => (
+        <Tabs>
+          <Tabs.Screen name="docs/[...parts]" />
+        </Tabs>
+      ),
+      'docs/[...parts]': function Docs() {
+        const { parts } = useLocalSearchParams();
+        return (
+          <>
+            <Text>{JSON.stringify(parts)}</Text>
+            <Redirect href="/docs/a/b" />
+          </>
+        );
+      },
+    },
+    { initialUrl: '/docs/private' }
+  );
+
+  expect(screen.getByText('["a","b"]')).toBeVisible();
+  await act(() => router.navigate('/docs/a%2Fb'));
+  expect(screen.getByText('["a","b"]')).toBeVisible();
+});
+
+it('ignores a directory resolution change for an absolute Redirect', async () => {
+  await renderRouter({
+    _layout: function Layout() {
+      const [directory, setDirectory] = useState(false);
+      return (
+        <>
+          <Stack />
+          <Button
+            title="Use directory"
+            accessibilityLabel="Use directory"
+            onPress={() => setDirectory(true)}
+          />
+          <Redirect href="/login" relativeToDirectory={directory} />
+        </>
+      );
+    },
+    index: () => null,
+    login: () => null,
+  });
+
+  expect(screen).toHavePathname('/login');
+  await act(() => router.setParams({ from: 'private' }));
+  expect(screen).toHavePathnameWithParams('/login?from=private');
+  await fireEvent.press(screen.getByRole('button', { name: 'Use directory' }));
+  expect(screen).toHavePathnameWithParams('/login?from=private');
+});
+
+it('redirects again when directory resolution changes the relative destination', async () => {
+  await renderRouter({
+    _layout: function Layout() {
+      const [directory, setDirectory] = useState(false);
+      return (
+        <>
+          <Stack />
+          <Button
+            title="Use directory"
+            accessibilityLabel="Use directory"
+            onPress={() => setDirectory(true)}
+          />
+          <Redirect href="./next" relativeToDirectory={directory} />
+        </>
+      );
+    },
+    index: () => null,
+    next: () => null,
+    'next/next': () => null,
+  });
+
+  expect(screen).toHavePathname('/next');
+  await fireEvent.press(screen.getByRole('button', { name: 'Use directory' }));
+  expect(screen).toHavePathname('/next/next');
+});
+
+it('ignores an anchor change after a back Redirect', async () => {
+  await renderRouter({
+    _layout: function Layout() {
+      const [redirect, setRedirect] = useState(false);
+      const [anchor, setAnchor] = useState(false);
+      return (
+        <>
+          <Stack />
+          <Button title="Go back" accessibilityLabel="Go back" onPress={() => setRedirect(true)} />
+          <Button
+            title="Use anchor"
+            accessibilityLabel="Use anchor"
+            onPress={() => setAnchor(true)}
+          />
+          {redirect && <Redirect href=".." withAnchor={anchor} />}
+        </>
+      );
+    },
+    index: () => null,
+    middle: () => null,
+    editor: () => null,
+  });
+
+  await act(() => router.push('/middle'));
+  await act(() => router.push('/editor'));
+  await fireEvent.press(screen.getByRole('button', { name: 'Go back' }));
+  expect(screen).toHavePathname('/middle');
+  await fireEvent.press(screen.getByRole('button', { name: 'Use anchor' }));
+  expect(screen).toHavePathname('/middle');
 });
 
 it('retries a redirect when an ancestor guard opens while the source stays focused', async () => {

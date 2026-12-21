@@ -2,4 +2,4 @@
 'expo-router': patch
 ---
 
-Prevent duplicate redirects when a focused screen rerenders while allowing it to redirect again when the destination changes.
+Prevent duplicate redirects when a focused screen rerenders while still redirecting when its path or the redirect destination changes.

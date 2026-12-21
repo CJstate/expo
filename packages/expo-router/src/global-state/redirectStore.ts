@@ -16,12 +16,13 @@ type RedirectOptions = { relativeToDirectory: boolean; withAnchor: boolean };
 export type RedirectVisitIdentity = {
   routeKey: string | undefined;
   entryId: string | undefined;
+  pathname: string;
 };
 
-type RedirectVisit = RedirectVisitIdentity & { href: string };
+type RedirectVisit = RedirectVisitIdentity & { href: string; withAnchor: boolean };
 type Opening = { href: string; status: 'pending' | 'open' | 'failed' };
 type Outcomes = {
-  internal?: { href: string; options: RedirectOptions };
+  internal?: RedirectVisit;
   external?: Opening;
 };
 
@@ -33,7 +34,6 @@ type Attempt = {
 
 type Scope = {
   href: string;
-  options: RedirectOptions;
   active?: Attempt;
 };
 
@@ -112,7 +112,7 @@ export function createRedirectStore() {
     ): RedirectAttempt | undefined {
       let scope = scopes.get(owner);
       if (scope?.href !== href) {
-        scope = { href, options };
+        scope = { href };
         scopes.set(owner, scope);
       }
       const active = scope.active;
@@ -127,33 +127,29 @@ export function createRedirectStore() {
         return undefined;
       }
 
-      if (
-        scope.options.relativeToDirectory !== options.relativeToDirectory ||
-        scope.options.withAnchor !== options.withAnchor
-      ) {
-        scope.options = options;
-        scope.active = undefined;
-      }
-      if (outcomes?.internal?.options === scope.options && outcomes.internal.href === visit?.href) {
+      if (outcomes?.internal && isSameOperation(outcomes.internal, visit)) {
         return undefined;
       }
 
       if (
-        scope.active?.visit?.href !== visit?.href ||
+        !isSameOperation(scope.active?.visit, visit) ||
         (opening && (opening.href !== externalHref || opening !== previousOpen))
       ) {
         scope.active = undefined;
       }
       if (!scope.active) {
-        scope.active = createAttempt(scope, visit);
+        scope.active = createAttempt(scope, options, visit);
       }
       const { intent } = scope.active;
       return intent.isPendingOrComplete() ? undefined : intent;
     },
   };
 
-  function createAttempt(scope: Scope, visit: RedirectVisit | undefined): Attempt {
-    const { options } = scope;
+  function createAttempt(
+    scope: Scope,
+    options: RedirectOptions,
+    visit: RedirectVisit | undefined
+  ): Attempt {
     let completed = false;
     const isPendingOrComplete = () =>
       completed || (attempt.opening !== undefined && attempt.opening.status !== 'failed');
@@ -191,15 +187,16 @@ export function createRedirectStore() {
           if (state && visit) {
             // A layout may stay focused on the resulting route after its redirect commits.
             const destination = getRedirectVisit(scope.href, options, state, entryId);
-            const outcome = { href: destination.href, options };
             const destinationOutcomes = outcomesFor(scope, destination, true);
             if (destinationOutcomes) {
-              destinationOutcomes.internal = outcome;
+              destinationOutcomes.internal = destination;
             }
             // Browser Forward can restore the page from which this back action ran.
-            const sourceOutcomes = backSource && outcomesFor(scope, backSource, true);
-            if (sourceOutcomes) {
-              sourceOutcomes.internal = outcome;
+            if (backSource) {
+              const sourceOutcomes = outcomesFor(scope, backSource, true);
+              if (sourceOutcomes) {
+                sourceOutcomes.internal = { ...visit, ...backSource };
+              }
             }
           }
         },
@@ -239,14 +236,27 @@ function isSameVisit(
   first: RedirectVisitIdentity | undefined,
   second: RedirectVisitIdentity | undefined
 ) {
-  return first?.routeKey === second?.routeKey && first?.entryId === second?.entryId;
+  return (
+    first?.routeKey === second?.routeKey &&
+    first?.entryId === second?.entryId &&
+    first?.pathname === second?.pathname
+  );
+}
+
+function isSameOperation(first: RedirectVisit | undefined, second: RedirectVisit | undefined) {
+  return (
+    isSameVisit(first, second) &&
+    first?.href === second?.href &&
+    first?.withAnchor === second?.withAnchor
+  );
 }
 
 export function getRedirectVisitIdentity(
   state: NavigationState,
-  entryId: string | undefined
+  entryId: string | undefined,
+  routeInfo = getRouteInfoFromState(state, true)
 ): RedirectVisitIdentity {
-  return { routeKey: findFocusedRoute(state)?.key, entryId };
+  return { routeKey: findFocusedRoute(state)?.key, entryId, pathname: routeInfo.pathname };
 }
 
 export function getRedirectVisit(
@@ -255,11 +265,13 @@ export function getRedirectVisit(
   state: NavigationState,
   entryId: string | undefined
 ): RedirectVisit {
+  const routeInfo = getRouteInfoFromState(state, true);
   return {
     href:
       href.startsWith('.') && href !== '..' && href !== '../'
-        ? resolveHrefStringWithSegments(href, getRouteInfoFromState(state), options)
+        ? resolveHrefStringWithSegments(href, routeInfo, options)
         : href,
-    ...getRedirectVisitIdentity(state, entryId),
+    withAnchor: options.withAnchor,
+    ...getRedirectVisitIdentity(state, entryId, routeInfo),
   };
 }

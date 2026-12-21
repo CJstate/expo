@@ -8,8 +8,20 @@ it('skips unchanged trees and prunes a late outcome for a removed route', () => 
   const href = './help';
   const externalHref = 'https://example.com/help';
   const options = { relativeToDirectory: false, withAnchor: false };
-  const liveVisit = { href: '/live/help', routeKey: 'live', entryId: undefined };
-  const removedVisit = { href: '/removed/help', routeKey: 'removed', entryId: undefined };
+  const liveVisit = {
+    href: '/live/help',
+    pathname: '/live',
+    withAnchor: false,
+    routeKey: 'live',
+    entryId: undefined,
+  };
+  const removedVisit = {
+    href: '/removed/help',
+    pathname: '/removed',
+    withAnchor: false,
+    routeKey: 'removed',
+    entryId: undefined,
+  };
   const routes = jest.fn(() => [{ name: 'live', key: 'live' }]);
   const state: NavigationState = {
     stale: false,
@@ -48,8 +60,20 @@ it('preserves the live outcome when a late report uses an older route in the sam
   const externalHref = 'https://example.com/help';
   const options = { relativeToDirectory: false, withAnchor: false };
   const entryId = 'entry';
-  const oldVisit = { href: '/old/help', routeKey: 'old', entryId };
-  const liveVisit = { href: '/live/help', routeKey: 'live', entryId };
+  const oldVisit = {
+    href: '/old/help',
+    pathname: '/old',
+    withAnchor: false,
+    routeKey: 'old',
+    entryId,
+  };
+  const liveVisit = {
+    href: '/live/help',
+    pathname: '/live',
+    withAnchor: false,
+    routeKey: 'live',
+    entryId,
+  };
   const state: NavigationState = {
     stale: false,
     key: 'stack',
@@ -86,7 +110,13 @@ it('checks saved visits without scanning history and prunes a discarded forward 
   const href = './help';
   const externalHref = 'https://example.com/help';
   const options = { relativeToDirectory: false, withAnchor: false };
-  const visit = { href: '/page/help', routeKey: 'page', entryId: 'session:root:24' };
+  const visit = {
+    href: '/page/help',
+    pathname: '/page',
+    withAnchor: false,
+    routeKey: 'page',
+    entryId: 'session:root:24',
+  };
   const state: NavigationState = {
     stale: false,
     key: 'stack',

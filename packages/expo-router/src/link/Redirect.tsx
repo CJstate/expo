@@ -101,10 +101,10 @@ export function Redirect({ href, relativeToDirectory = false, withAnchor = false
 
     try {
       const path = resolveHref(href);
-      const isExternal = shouldLinkExternally(path);
+      const isReplace = !shouldLinkExternally(path) && path !== '..' && path !== '../';
       const options = {
-        relativeToDirectory: !isExternal && relativeToDirectory,
-        withAnchor: !isExternal && withAnchor,
+        relativeToDirectory: path.startsWith('.') && isReplace && relativeToDirectory,
+        withAnchor: isReplace && withAnchor,
       };
       const visit = rootState
         ? getRedirectVisit(path, options, rootState, historyEntryId)

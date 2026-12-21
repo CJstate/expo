@@ -8,6 +8,7 @@ import { ExpoRoot } from '../../ExpoRoot';
 import { useLocalSearchParams, usePathname } from '../../hooks';
 import { router } from '../../imperative-api';
 import { Stack } from '../../layouts/Stack';
+import { Tabs } from '../../layouts/Tabs';
 import { useFocusEffect as useEagerFocusEffect } from '../../react-navigation/core/useFocusEffect';
 import { getMockContext } from '../../testing-library/mock-config';
 import * as focusEffect from '../../useFocusEffect';
@@ -147,6 +148,32 @@ it('redirects a later push to the same absolute href and preserves both browser 
   expect(replaceState).not.toHaveBeenCalled();
 });
 
+it('replaces a new path in a reused tab without dropping query changes on its destination', async () => {
+  window.history.replaceState(null, '', '/docs/private');
+  const context = getMockContext({
+    _layout: () => (
+      <Tabs screenOptions={{ headerShown: false }}>
+        <Tabs.Screen name="docs/[id]" />
+      </Tabs>
+    ),
+    'docs/[id]': function Docs() {
+      return (
+        <>
+          <div>{usePathname()}</div>
+          <Redirect href="/docs/login" />
+        </>
+      );
+    },
+  });
+  render(<ExpoRoot context={context} location="/docs/private" />);
+
+  expect(await screen.findByText('/docs/login')).toBeVisible();
+  await act(() => router.setParams({ from: 'private' }));
+  expect(window.location.pathname + window.location.search).toBe('/docs/login?from=private');
+  await act(() => router.navigate('/docs/private'));
+  expect(window.location.pathname + window.location.search).toBe('/docs/login');
+});
+
 it('preserves settled destinations when browser history restores a mounted layout', async () => {
   window.history.replaceState(null, '', '/a/entry');
   const context = getMockContext({
@@ -213,12 +240,14 @@ it('preserves a completed parent redirect on Forward and handles a new push', as
     },
     index: () => <div>Home</div>,
     middle: () => <div>Middle</div>,
-    editor: () => <div>Editor</div>,
+    'editor/[id]': () => <div>Editor</div>,
   });
   render(<ExpoRoot context={context} location="/" />);
 
   await act(() => router.push('/middle'));
-  await act(() => router.push('/editor'));
+  await act(() => router.push('/editor/draft'));
+  await act(() => router.setParams({ id: 'published' }));
+  expect(window.location.pathname).toBe('/editor/published');
   await act(() => fireEvent.click(screen.getByRole('button', { name: 'Leave' })));
   await waitFor(() => {
     expect(screen.getByText('Middle')).toBeVisible();
@@ -226,11 +255,14 @@ it('preserves a completed parent redirect on Forward and handles a new push', as
   });
 
   await act(() => window.history.forward());
-  await waitFor(() => expect(screen.getByText('Editor')).toBeVisible());
+  await waitFor(() => {
+    expect(screen.getByText('Editor')).toBeVisible();
+    expect(window.location.pathname).toBe('/editor/published');
+  });
   await act(() => window.history.back());
   await waitFor(() => expect(screen.getByText('Middle')).toBeVisible());
 
-  await act(() => router.push('/editor'));
+  await act(() => router.push('/editor/draft'));
   await waitFor(() => {
     expect(screen.getByText('Middle')).toBeVisible();
     expect(window.location.pathname).toBe('/middle');
