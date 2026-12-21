@@ -79,3 +79,58 @@ it('preserves the live outcome when a late report uses an older route in the sam
   expect(store.getAttempt(owner, href, options, oldVisit, externalHref)).toBeDefined();
   expect(store.getAttempt(owner, href, options, liveVisit, externalHref)).toBeUndefined();
 });
+
+it('checks saved visits without scanning history and prunes a discarded forward entry', () => {
+  const store = createRedirectStore();
+  const owner = {};
+  const href = './help';
+  const externalHref = 'https://example.com/help';
+  const options = { relativeToDirectory: false, withAnchor: false };
+  const visit = { href: '/page/help', routeKey: 'page', entryId: 'session:root:24' };
+  const state: NavigationState = {
+    stale: false,
+    key: 'stack',
+    type: 'stack',
+    index: 0,
+    routeKeySeq: 1,
+    routeNames: ['page'],
+    routes: [{ name: 'page', key: 'page' }],
+  };
+  const entries = Array.from({ length: 32 }, (_, index) => ({
+    id: index === 0 ? 'previous:root:100' : `session:root:${index}`,
+    path: '/page',
+    state,
+  }));
+  const readEntry = jest.fn();
+  const history: BrowserHistory = {
+    entries: new Proxy(entries, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) {
+          readEntry(key);
+        }
+        return Reflect.get(target, key, receiver);
+      },
+    }),
+    index: 5,
+    idPrefix: 'session:root',
+    entrySeq: 32,
+    visit: 1,
+  };
+
+  store.getAttempt(owner, href, options, visit, externalHref)!.startOpen(externalHref)!(true);
+  store.getAttempt(owner, href, options, { ...visit, entryId: 'session:root:5' }, externalHref);
+  store.retainVisits(state, history);
+  expect(readEntry.mock.calls.length).toBeLessThan(10);
+
+  store.retainVisits(state, { ...history, index: 24 });
+  expect(store.getAttempt(owner, href, options, visit, externalHref)).toBeUndefined();
+
+  store.retainVisits(state, {
+    ...history,
+    entries: [...entries.slice(0, 6), { id: 'session:root:32', path: '/page', state }],
+    index: 6,
+    entrySeq: 33,
+  });
+  store.getAttempt(owner, href, options, { ...visit, entryId: 'session:root:32' }, externalHref);
+  expect(store.getAttempt(owner, href, options, visit, externalHref)).toBeDefined();
+});

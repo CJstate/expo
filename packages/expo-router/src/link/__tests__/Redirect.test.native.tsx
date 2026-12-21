@@ -302,6 +302,14 @@ it('resolves the same relative href after a focused route parameter changes', as
   expect(screen.getByRole('button', { name: 'Change section from b' })).toBeVisible();
   expect(screen).toHavePathname('/docs/b/entry');
   expect(openURL.mock.calls).toEqual([['https://example.com/a'], ['https://example.com/b']]);
+
+  await act(() => router.setParams({ section: 'a' }));
+  expect(screen).toHavePathname('/docs/a/entry');
+  expect(openURL.mock.calls).toEqual([
+    ['https://example.com/a'],
+    ['https://example.com/b'],
+    ['https://example.com/a'],
+  ]);
 });
 
 it('redirects to the same absolute href after a push inside a mounted layout', async () => {

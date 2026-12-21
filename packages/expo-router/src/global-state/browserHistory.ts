@@ -12,6 +12,7 @@ import type {
   BrowserHistoryResetAction,
   ReducibleIntent,
 } from './browserHistory.types';
+import { getBrowserHistoryEntryId } from './browserHistoryEntry';
 import { completeParsedState, createSeededRootState } from './createSeededNavigationState';
 import { getPathForState, resolvePathLinking } from './getPathForState';
 import { getRouteSegmentsFromState } from './getRouteInfoFromState';
@@ -28,7 +29,7 @@ export function createBrowserHistory(
   state: NavigationState,
   config: BrowserHistoryConfig
 ): BrowserHistoryProjection {
-  const id = `${config.browserHistoryIdPrefix}:0`;
+  const id = getBrowserHistoryEntryId(config.browserHistoryIdPrefix, 0);
   const path = getPathForState(state, config.linking);
   return {
     history: {
@@ -84,7 +85,7 @@ function addHistoryEntry(
   path: string,
   browserOperation: 'push' | 'replace'
 ): BrowserHistoryProjection {
-  const id = `${history.idPrefix}:${history.entrySeq}`;
+  const id = getBrowserHistoryEntryId(history.idPrefix, history.entrySeq);
   // Navigating after Back discards the forward branch: A -> B, Back, then C becomes A -> C.
   const entries = [...history.entries.slice(0, history.index + 1), { id, path, state }];
   return {
